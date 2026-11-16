@@ -1,0 +1,762 @@
+/* Port of the Angular `script-gen-ui` SCSS (global styles plus every
+   component stylesheet). Angular's view encapsulation is gone, so selectors
+   that previously relied on `:host` are scoped by the component's root class
+   (e.g. `.input-plain`, `.component-box`). */
+
+/* ---------------------------------------------------------------- global */
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: Roboto, "Helvetica Neue", sans-serif;
+  color: var(--vscode-editor-foreground);
+  background-color: var(--vscode-editor-background);
+}
+
+.wait-cursor,
+.wait-cursor * {
+  cursor: wait !important;
+}
+
+input:focus {
+  border: 2px solid var(--vscode-activityBarBadge-background);
+  outline: none;
+}
+
+/* Replacement for <mat-icon>: inline SVG sized like the 24px icon font. */
+.mat-icon {
+  width: 24px;
+  height: 24px;
+  display: inline-block;
+  vertical-align: middle;
+  fill: currentColor;
+  user-select: none;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+/* ---------------------------------------------------------------- banner */
+
+.banner-display {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--vscode-editorWidget-border);
+  padding: 5px;
+  border-radius: 8px;
+  min-height: 25px;
+  position: relative;
+  background: var(--vscode-editor-background);
+}
+
+.banner-display.info {
+  color: var(--vscode-editorInfo-foreground);
+}
+
+.banner-display.warning {
+  color: var(--vscode-editorWarning-foreground);
+}
+
+.banner-display.error {
+  color: var(--vscode-editorError-foreground);
+}
+
+.status-message {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-right: 12px;
+  min-width: 0;
+  display: inline-block;
+}
+
+/* ---------------------------------------------------------- empty config */
+
+.empty-config {
+  padding: 10px 20px;
+  color: var(--vscode-editor-foreground);
+}
+
+/* ------------------------------------------------------------ main sweep */
+
+.parent-container {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  width: 100%;
+}
+
+.input-container {
+  width: 37%;
+  box-sizing: border-box;
+  padding-right: 7px;
+}
+
+.plot-container {
+  display: flex;
+  flex-direction: column;
+  width: 63%;
+  background-color: var(--vscode-editor-background);
+}
+
+.timing-autorangebox {
+  display: flex;
+  justify-content: space-between;
+  color: var(--vscode-editor-foreground);
+  border-radius: 10px;
+  padding: 7px 10px;
+  background-color: var(--vscode-editor-background);
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  margin-bottom: 10px;
+}
+
+.timing {
+  border-radius: 13px;
+  background-color: transparent;
+  color: var(--vscode-editor-foreground);
+  border-color: var(--vscode-activityBarBadge-background);
+  border-style: solid;
+  border-width: thin;
+  padding: 5px 15px;
+  cursor: pointer;
+}
+
+button.timing.timing-open,
+button.timing.sweepList-open,
+button.timing.stepList-open {
+  outline: 1px solid -webkit-focus-ring-color;
+  outline-offset: -1px;
+}
+
+button.timing:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  background-color: var(
+    --vscode-editorWidget-background,
+    var(--vscode-input-background)
+  );
+  color: var(--vscode-disabledForeground, var(--vscode-input-foreground));
+  border-color: var(--vscode-editorWidget-border, var(--vscode-input-border));
+}
+
+.open-script {
+  border-radius: 13px;
+  background-color: transparent;
+  color: var(--vscode-editor-foreground);
+  border-color: var(--vscode-activityBarBadge-background);
+  border-style: solid;
+  border-width: thin;
+  padding: 5px 15px;
+  cursor: pointer;
+  position: relative;
+}
+
+.open-script:hover::after {
+  content: attr(title);
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  background-color: var(--vscode-tooltip-background);
+  color: var(--vscode-tooltip-foreground);
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+  z-index: 1000;
+  margin-bottom: 5px;
+}
+
+/* Section header rows (Bias / Step / Sweep). */
+.input-container > .expander {
+  display: flex;
+  justify-content: space-between;
+  color: var(--vscode-editor-foreground);
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: 10px;
+  padding-left: 10px;
+  padding-right: 10px;
+  font-size: smaller;
+  margin-top: 7px;
+}
+
+.button-icon {
+  background-color: transparent;
+  color: currentColor;
+  padding: 0;
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.button-icon:disabled,
+.button-icon[disabled] {
+  color: var(--vscode-badge-background);
+  cursor: not-allowed;
+}
+
+/* Sweep section "Number of Points" + List checkbox row. */
+.input-container > .input-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 15px 20px;
+  width: 100%;
+  box-sizing: border-box;
+  color: var(--vscode-editor-foreground);
+  padding: 12px;
+  margin: 10px 0;
+}
+
+.numeric-control label {
+  margin-top: 0;
+  width: 96%;
+}
+
+.checkbox {
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+}
+
+.checkbox input {
+  margin-top: auto;
+  box-sizing: border-box;
+  appearance: none;
+  padding: 10px;
+  border-radius: 3px;
+  border: 1px solid var(--vscode-editorWidget-border);
+  background-color: var(--vscode-input-background);
+}
+
+.checkbox input[type="checkbox"]:checked {
+  border-color: var(--vscode-activityBarBadge-background);
+}
+
+.checkbox input[type="checkbox"]:checked::after {
+  content: "";
+  left: 5px;
+  top: 1px;
+  width: 5px;
+  height: 10px;
+  border: solid var(--vscode-activityBarBadge-background);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  display: block;
+  margin: -6.5px -3px -3px -2.5px;
+}
+
+.checkbox input[type="checkbox"]:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Tooltips anchored to the section expander buttons sit flush left. */
+.biasExpander-tooltip.bottom,
+.stepExpander-tooltip.bottom,
+.sweepExpander-tooltip.bottom {
+  transform: translateX(0%) translateY(1px) !important;
+}
+
+/* --------------------------------------------------------- channel cards */
+
+.component-box {
+  color: var(--vscode-editor-foreground);
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: 8px;
+  margin: 10px 0 10px 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+  width: calc(100% - 10px);
+}
+
+.component-box .expander {
+  display: flex;
+  border-radius: 7px;
+  justify-content: space-between;
+  color: var(--vscode-editor-foreground);
+  border-bottom: 1px solid var(--vscode-editorWidget-border);
+  padding-left: 10px;
+  padding-right: 10px;
+  font-size: smaller;
+}
+
+.component-box .input-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  box-sizing: border-box;
+  max-width: 100%;
+  gap: 15px 20px;
+  padding: 12px;
+}
+
+@media (max-width: 130vh) {
+  .component-box .input-group {
+    grid-template-columns: 1fr;
+  }
+}
+
+.component-box .input-group label {
+  display: block;
+  margin-bottom: 5px;
+}
+
+.h3 {
+  padding: 0;
+  display: flex;
+  margin-top: 8px;
+  margin-bottom: 5px;
+  padding-right: 5px;
+}
+
+.h3-button {
+  background-color: transparent;
+  color: currentColor;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+}
+
+.component-box h3 {
+  cursor: pointer;
+}
+
+.delete-button-icon {
+  background-color: transparent;
+  color: currentColor;
+  padding: 0;
+  border: none;
+  padding-top: 5px;
+  cursor: pointer;
+}
+
+.delete-button-icon .mat-icon {
+  width: 20px;
+  height: 20px;
+}
+
+/* Start / Stop inputs rendered as one joined control. */
+.step-start-stop-container {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 97%;
+}
+
+.step-start-stop-container > * {
+  flex: 1;
+  min-width: 0;
+}
+
+.step-start-stop-container > :first-child input {
+  border-bottom-right-radius: 0;
+  border-top-right-radius: 0;
+  padding: 4px 0 4px 4px;
+}
+
+.step-start-stop-container > :last-child input {
+  border-left: none;
+  border-bottom-left-radius: 0;
+  border-top-left-radius: 0;
+}
+
+/* ------------------------------------------------------------- controls */
+
+.dropdown,
+.channel-dropdown,
+.input-numeric,
+.input-plain {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  justify-content: flex-start;
+  align-items: flex-start;
+  text-align: left;
+}
+
+.dropdown label,
+.channel-dropdown label,
+.input-numeric label,
+.input-plain label {
+  margin-bottom: 5px;
+}
+
+.dropdown select,
+.channel-dropdown select {
+  width: 100%;
+  background-color: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: 5px;
+  padding: 4px;
+}
+
+.input-numeric input {
+  width: 93%;
+}
+
+.input-plain input {
+  width: 94%;
+}
+
+.input-numeric input,
+.input-plain input {
+  background-color: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: 5px;
+  padding: 4px;
+}
+
+.dropdown select:disabled,
+.channel-dropdown select:disabled,
+.input-numeric input:disabled,
+.input-plain input:disabled {
+  background-color: var(
+    --vscode-editorWidget-background,
+    var(--vscode-input-background)
+  );
+  color: var(--vscode-disabledForeground, var(--vscode-input-foreground));
+  opacity: 0.6;
+  cursor: not-allowed;
+  border-color: var(--vscode-editorWidget-border);
+}
+
+/* Hide the spinner buttons for number inputs. */
+.input-numeric input[type="number"]::-webkit-inner-spin-button,
+.input-numeric input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.channel-dropdown select.invalid-select {
+  border: 2px solid var(--vscode-editorOverviewRuler-errorForeground);
+}
+
+.invalid-option {
+  color: var(--vscode-editorOverviewRuler-errorForeground);
+}
+
+/* Toggle (segmented) control. */
+.toggle-container {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: flex-start;
+  text-align: left;
+}
+
+.toggle-label {
+  margin-bottom: 5px;
+  display: block;
+}
+
+.toggle-options-box {
+  width: 97%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background-color: var(--vscode-input-background);
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: 5px;
+  padding: 2px;
+  margin-top: 0;
+}
+
+.toggle-options-box table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.toggle-options-box td {
+  width: 50%;
+  text-align: center;
+}
+
+.toggle-option {
+  cursor: pointer;
+  user-select: none;
+  padding: 2px;
+  justify-content: center;
+  align-items: center;
+}
+
+.toggle-option.selected {
+  background-color: var(--vscode-activityBarBadge-background);
+  color: white;
+  border-radius: 5px;
+}
+
+.toggle-option.disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  background-color: var(
+    --vscode-editorWidget-background,
+    var(--vscode-input-background)
+  );
+  color: var(--vscode-disabledForeground, var(--vscode-input-foreground));
+}
+
+/* Hover tooltip. */
+.tooltip-content {
+  position: absolute;
+  background: var(--vscode-button-secondaryHoverBackground);
+  color: var(--vscode-activityBarBadge-foreground);
+  padding: 6px 12px;
+  border-radius: 4px;
+  font-size: smaller;
+  white-space: nowrap;
+  pointer-events: none;
+  display: block !important;
+  opacity: 1 !important;
+  z-index: 1000;
+}
+
+.tooltip-content.bottom {
+  top: 70%;
+  transform: translateX(-75%) translateY(1px);
+}
+
+.tooltip-content.top {
+  left: 10%;
+  bottom: 100%;
+  transform: translateX(-75%) translateY(-1px);
+}
+
+.tooltip-content.left {
+  right: 10%;
+  top: 50%;
+  transform: translateY(-50%) translateX(-75%);
+}
+
+.tooltip-content.right {
+  left: 10%;
+  top: 50%;
+  transform: translateY(-50%) translateX(75%);
+}
+
+/* ------------------------------------------------------------ draggable */
+
+.draggable-popup {
+  z-index: 1000;
+}
+
+.draggable-handle {
+  cursor: move;
+}
+
+.draggable-handle input,
+.draggable-handle select,
+.draggable-handle button {
+  cursor: auto;
+}
+
+/* Captures the pointer while dragging so fast moves don't lose the popup. */
+.drag-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  cursor: move;
+}
+
+/* --------------------------------------------------------- timing popup */
+
+.popup h3 {
+  font-weight: bold;
+  margin-bottom: 5px;
+}
+
+.popup-content {
+  background-color: var(--vscode-editor-background);
+  padding: 5px 10px;
+  border: 1px solid #545454;
+  border-radius: 8px;
+  color: var(--vscode-editor-foreground);
+  width: 300px;
+  box-sizing: content-box;
+}
+
+.popup-header {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.measure-count {
+  padding: 5px 17px;
+  font-weight: bold;
+  width: 50%;
+}
+
+.popup-container {
+  margin-top: 5px;
+  margin-bottom: 5px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px 20px;
+  padding: 2px 17px;
+}
+
+.popup .disabled {
+  pointer-events: none;
+  opacity: 0.5;
+}
+
+.button {
+  background-color: transparent;
+  color: var(--vscode-editor-foreground);
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.button:hover {
+  color: var(--vscode-errorForeground);
+}
+
+/* ----------------------------------------------------------- list popup */
+
+.sweep-list-popup {
+  background-color: var(--vscode-editor-background);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  border-radius: 8px;
+  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.25), 0 1.5px 4px 0 rgba(0, 0, 0, 0.18);
+}
+
+.sweep-list-popup-content {
+  padding: 5px 18px 18px 18px;
+  border-radius: 8px;
+  position: relative;
+}
+
+.sweep-list-popup-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 18px;
+  z-index: 10;
+}
+
+.outer-container {
+  border: 1px solid var(--vscode-badge-background);
+  padding: 15px;
+  border-radius: 8px;
+}
+
+.sweep-list-popup-inputs {
+  overflow-x: auto;
+  max-width: 30vw;
+  overflow-y: auto;
+  max-height: 39vh;
+  margin-top: 3vh;
+  border-top: 1.4px solid var(--vscode-activityBar-inactiveForeground);
+}
+
+.sweep-list-popup-inputs table {
+  table-layout: fixed;
+  width: 1vw;
+  min-width: 17vw;
+  border-spacing: 10px 2px;
+  margin-top: 1vh;
+}
+
+.sweep-list-popup-inputs th,
+.sweep-list-popup-inputs td {
+  width: 8vw;
+  min-width: 4vw;
+  z-index: 1;
+  text-align: left;
+}
+
+.sweep-list-popup-inputs th.point-col,
+.sweep-list-popup-inputs td.point-col {
+  width: 4vw !important;
+  z-index: 5;
+  position: sticky !important;
+}
+
+.sweep-list-popup-inputs th.sticky-col,
+.sweep-list-popup-inputs td.sticky-col {
+  position: sticky;
+  left: 0;
+  background: var(--vscode-editor-background);
+  z-index: 4;
+}
+
+.sweep-list-popup-inputs th.sticky-header {
+  position: sticky;
+  top: 0;
+  background: var(--vscode-editor-background);
+  z-index: 3;
+}
+
+/* ---------------------------------------------------------------- plots */
+
+.plot-list {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  overflow: hidden;
+  padding: 10px;
+  box-sizing: border-box;
+}
+
+.plot-item {
+  border-radius: 11px;
+  margin-bottom: 10px;
+  padding-bottom: 7px;
+  background-color: var(--vscode-editor-background);
+  border: 1px solid var(--vscode-editorWidget-border);
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.plot-info {
+  color: var(--vscode-activityBar-foreground);
+  display: flex;
+  align-items: center;
+  background-color: transparent;
+  padding: 5px;
+  padding-left: 10px;
+  border-top-left-radius: 9px;
+  border-top-right-radius: 9px;
+  font-size: smaller;
+}
+
+.plot-info p {
+  margin: 0;
+}
+
+.vertical-line {
+  border-left: 1px solid #000;
+  height: 12px;
+  margin: 0 10px;
+}
+
+.plot-graph {
+  width: 100%;
+}
+
+.plot-svg {
+  display: block;
+  width: 100%;
+  height: 150px;
+}

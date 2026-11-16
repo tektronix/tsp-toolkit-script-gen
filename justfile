@@ -14,33 +14,36 @@ orig-package-cpu := replace_regex(`npm pkg get cpu`, "\\{}", "")
 native-triple := (arch() + vendor +"-" + os() + build)
 native-vscode-platform := (vsc-os + "-" + vsc-arch)
 
+# Version of the Dioxus CLI (`dx`) used to build script-gen-ui-rs.
+dx-version := "0.7.9"
+
 default triple=native-triple:
     @echo "{{package-name}}"
     @just --list
 
 pr triple=native-triple: init fmt lint (build triple) test (package triple)
 
-init: init-script-gen-ui init-rust init-root
+init: init-script-gen-ui-rs init-rust init-root
 
-check-fmt: lint-script-gen-ui check-fmt-rust
+check-fmt: check-fmt-script-gen-ui-rs check-fmt-rust
 
-fmt: fmt-script-gen-ui fmt-rust
+fmt: fmt-script-gen-ui-rs fmt-rust
 
-lint: lint-script-gen-ui lint-rust
+lint: lint-script-gen-ui-rs lint-rust
 
-build triple=native-triple: build-script-gen-ui (build-rust triple)
+build triple=native-triple: build-script-gen-ui-rs (build-rust triple)
 
 build-release triple=native-triple:
-    just build-release-script-gen-ui
+    just build-release-script-gen-ui-rs
     just build-release-rust {{triple}}
 
-test: test-rust test-script-gen-ui
+test: test-rust test-script-gen-ui-rs
 
-test-cov: test-cov-rust test-cov-script-gen-ui
+test-cov: test-cov-rust test-cov-script-gen-ui-rs
 
-sbom: sbom-script-gen-ui sbom-rust sbom-root
+sbom: sbom-script-gen-ui-rs sbom-rust sbom-root
 
-pre-package triple=native-triple target-dir="": pre-package-script-gen-ui (pre-package-rust triple)
+pre-package triple=native-triple target-dir="": (build-release triple) pre-package-script-gen-ui-rs (pre-package-rust triple)
     {{if target-dir != "" { "rm -r " + target-dir + "/bin" + "/*" } else { "" } }}
     {{if target-dir != "" { "cp -r bin/* '" + target-dir + "/bin'" } else { "" } }}
 
@@ -65,12 +68,18 @@ packaging-cleanup:
 init-root:
     npm install --devDependencies
 
-# Initialize the script-gen-ui project
+# Initialize the script-gen-ui-rs (Dioxus) project: wasm32 compile target
 [group("init")]
-[group("script-gen-ui")]
-[working-directory: 'script-gen-ui']
-init-script-gen-ui:
-    npm install
+[group("script-gen-ui-rs")]
+[working-directory: 'script-gen-ui-rs']
+init-script-gen-ui-rs:
+    rustup target add wasm32-unknown-unknown
+
+# Install the Dioxus CLI (dx) used to bundle script-gen-ui-rs (no-op if already installed)
+[group("init")]
+[group("script-gen-ui-rs")]
+install-dx:
+    cargo install dioxus-cli --version {{dx-version}} --locked
 
 # Initialize all rust projects
 [group("init")]
@@ -82,6 +91,13 @@ init-rust:
 # CHECK-FMT ####################################################################
 ################################################################################
 
+# script-gen-ui-rs
+[group("check-fmt")]
+[group("script-gen-ui-rs")]
+[working-directory: 'script-gen-ui-rs']
+check-fmt-script-gen-ui-rs:
+    cargo fmt --check
+
 # Rust
 [group("check-fmt")]
 [group("rust")]
@@ -92,12 +108,12 @@ check-fmt-rust:
 # FMT ##########################################################################
 ################################################################################
 
-# script-gen-ui
+# script-gen-ui-rs
 [group("fmt")]
-[group("script-gen-ui")]
-[working-directory: 'script-gen-ui']
-fmt-script-gen-ui: init-script-gen-ui
-    npx eslint --fix --fix-type layout
+[group("script-gen-ui-rs")]
+[working-directory: 'script-gen-ui-rs']
+fmt-script-gen-ui-rs:
+    cargo fmt
 
 # Rust
 [group("fmt")]
@@ -108,12 +124,14 @@ fmt-rust:
 ################################################################################
 # LINT #########################################################################
 ################################################################################
-# script-gen-ui
-[group("check-fmt")]
+
+# script-gen-ui-rs (wasm32 for the real app, native for the unit tests)
 [group("lint")]
-[working-directory: 'script-gen-ui']
-lint-script-gen-ui: init-script-gen-ui
-    npx eslint
+[group("script-gen-ui-rs")]
+[working-directory: 'script-gen-ui-rs']
+lint-script-gen-ui-rs: init-script-gen-ui-rs
+    cargo clippy --target wasm32-unknown-unknown
+    cargo clippy --tests
 
 # Rust
 [group("lint")]
@@ -126,12 +144,13 @@ lint-rust: init-root
 # BUILD ########################################################################
 ################################################################################
 
-# script-gen-ui
+# script-gen-ui-rs
 [group("build")]
-[group("script-gen-ui")]
-[working-directory: 'script-gen-ui']
-build-script-gen-ui: init-script-gen-ui
-    npx ng build
+[group("script-gen-ui-rs")]
+[working-directory: 'script-gen-ui-rs']
+build-script-gen-ui-rs: init-script-gen-ui-rs install-dx
+    -rm -r target/dx/script-gen-ui-rs/debug/web/public
+    dx build --platform web
 
 # Rust
 [group("build")]
@@ -143,12 +162,13 @@ build-rust triple=native-triple:
 # BUILD-RELEASE ################################################################
 ################################################################################
 
-# script-gen-ui
+# script-gen-ui-rs
 [group("build-release")]
-[group("script-gen-ui")]
-[working-directory: 'script-gen-ui']
-build-release-script-gen-ui: init-script-gen-ui
-    npx ng build --configuration production
+[group("script-gen-ui-rs")]
+[working-directory: 'script-gen-ui-rs']
+build-release-script-gen-ui-rs: init-script-gen-ui-rs install-dx
+    -rm -r target/dx/script-gen-ui-rs/release/web/public
+    dx build --platform web --release
 
 # Rust
 [group("build-release")]
@@ -172,12 +192,12 @@ build-release-dev triple=native-triple:
 # TEST #########################################################################
 ################################################################################
 
-# script-gen-ui
+# script-gen-ui-rs (pure-Rust unit tests; they run natively, no browser needed)
 [group("test")]
-[group("script-gen-ui")]
-[working-directory: 'script-gen-ui']
-test-script-gen-ui: init-script-gen-ui
-    #npx ng test # need chrome instance...
+[group("script-gen-ui-rs")]
+[working-directory: 'script-gen-ui-rs']
+test-script-gen-ui-rs:
+    cargo test
 
 # Rust
 [group("test")]
@@ -193,13 +213,13 @@ test-rust:
 # TEST-COV #####################################################################
 ################################################################################
 
-# script-gen-ui
+# script-gen-ui-rs: coverage isn't collected for the wasm crate yet, but the
+# unit tests still run so CI exercises them.
 [group("test-cov")]
-[group("script-gen-ui")]
-[working-directory: 'script-gen-ui']
-test-cov-script-gen-ui: init-script-gen-ui
-    echo "TODO"
-    #npx ng test --code-coverage #Requires chrome instance
+[group("script-gen-ui-rs")]
+[working-directory: 'script-gen-ui-rs']
+test-cov-script-gen-ui-rs:
+    cargo test
 
 # Rust
 [group("test-cov")]
@@ -220,12 +240,12 @@ test-cov-rust $CARGO_TERM_VERBOSE="true":
 sbom-root: init-root
     npx @cyclonedx/cyclonedx-npm --output-format JSON --package-lock-only --output-reproducible --output-file root.npm.cdx.json
 
-# script-gen-ui
+# script-gen-ui-rs (its own workspace, so `sbom-rust --all` doesn't cover it)
 [group("sbom")]
-[group("script-gen-ui")]
-[working-directory: 'script-gen-ui']
-sbom-script-gen-ui: init-script-gen-ui
-    npx @cyclonedx/cyclonedx-npm --output-format JSON --package-lock-only --output-reproducible --output-file script-gen-ui.npm.cdx.json
+[group("script-gen-ui-rs")]
+[working-directory: 'script-gen-ui-rs']
+sbom-script-gen-ui-rs:
+    cargo cyclonedx --format json --describe crate -vvv
 
 # Rust
 [group("sbom")]
@@ -241,13 +261,14 @@ prep-package:
     -rm -r bin
     -mkdir -p bin
 
-# Build must be run first. Not a hard requirement here because we don't want to build
-# again in CI
+# Build must be run first. Not a hard requirement here because we don't want to build again in CI.
+# kic-script-gen serves the UI from a `browser` dir next to its executable, so the dx output goes in bin/browser.
 [group("package")]
-[group("script-gen-ui")]
-[working-directory: 'script-gen-ui']
-pre-package-script-gen-ui: prep-package
-    cp -r dist/script-gen-ui/* ../bin
+[group("script-gen-ui-rs")]
+[working-directory: 'script-gen-ui-rs']
+pre-package-script-gen-ui-rs: prep-package
+    -mkdir -p ../bin/browser
+    cp -r target/dx/script-gen-ui-rs/release/web/public/* ../bin/browser
 
 # Build must be run first. Not a hard requirement here because we don't want to build
 # again in CI
@@ -257,4 +278,3 @@ pre-package-rust triple=native-triple:  prep-package
     cp target/{{triple}}/release/kic-* ./bin
     -rm bin/*.pdb
     -rm bin/*.d
-

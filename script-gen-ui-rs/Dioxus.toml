@@ -1,0 +1,16 @@
+[application]
+
+[web.app]
+title = "ScriptGenUi"
+
+[web.watcher]
+watch_path = ["src", "assets"]
+reload_html = true
+
+[web.resource]
+style = []
+script = []
+
+[web.resource.dev]
+style = []
+script = []

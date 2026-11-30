@@ -46,7 +46,7 @@
         (selectedChange)="onDeviceIDChange($event)"
         *ngIf="selectedDeviceOption"
         name="selectedDeviceOption"
-        automationID="Id"
+        [automationID]="chanName"
       ></app-channel-dropdown>
     </div>
     <div class="numeric-control">

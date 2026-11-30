@@ -43,6 +43,10 @@ export class ChannelDropdownComponent implements ControlValueAccessor, OnInit {
   isOpen = false;
   activeIndex = 0;
 
+  get idPrefix(): string {
+    return `channel-dropdown-${encodeURIComponent(this.automationID ?? 'unnamed')}`;
+  }
+
   private onChange: ((value: Option) => void) | undefined;
 
   constructor(private readonly host: ElementRef<HTMLElement>) {}

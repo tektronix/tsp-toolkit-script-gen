@@ -19,6 +19,7 @@ describe('ChannelDropdownComponent', () => {
 
     fixture = TestBed.createComponent(ChannelDropdownComponent);
     component = fixture.componentInstance;
+    component.automationID = 'bias1';
     fixture.detectChanges();
   });
 
@@ -140,6 +141,34 @@ describe('ChannelDropdownComponent', () => {
     expect(rows().length).toBe(0);
   });
 
+  it('associates a unique label and list and announces the active option', () => {
+    setOptions(['MSMU60-2', 'MSMU200-2']);
+    const secondFixture = TestBed.createComponent(ChannelDropdownComponent);
+    secondFixture.componentInstance.automationID = 'step1';
+    secondFixture.detectChanges();
+    const secondTrigger: HTMLButtonElement = secondFixture.nativeElement.querySelector('.select-trigger');
+
+    expect(trigger().id).toBe('channel-dropdown-bias1-trigger');
+    expect(trigger().getAttribute('data-automation-id')).toBe('bias1');
+    expect(trigger().id).not.toBe(secondTrigger.id);
+    expect(fixture.nativeElement.querySelector('label').htmlFor).toBe(trigger().id);
+    expect(trigger().getAttribute('aria-labelledby')).toBe(fixture.nativeElement.querySelector('label').id);
+    expect(trigger().hasAttribute('aria-activedescendant')).toBeFalse();
+
+    trigger().click();
+    fixture.detectChanges();
+
+    const list: HTMLElement = fixture.nativeElement.querySelector('.options-list');
+    expect(trigger().getAttribute('aria-controls')).toBe(list.id);
+    expect(trigger().getAttribute('aria-activedescendant')).toBe(rows()[0].id);
+
+    trigger().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    fixture.detectChanges();
+    expect(trigger().getAttribute('aria-activedescendant')).toBe(rows()[1].id);
+
+    secondFixture.destroy();
+  });
+
   it('closes when clicking outside', () => {
     setOptions(['MSMU60-2', 'MSMU200-2']);
     trigger().click();
@@ -149,14 +178,11 @@ describe('ChannelDropdownComponent', () => {
     expect(rows().length).toBe(0);
   });
 
-  it('closes when clicking the label above the control', () => {
+  it('activates the control when clicking its associated label', () => {
     setOptions(['MSMU60-2', 'MSMU200-2']);
-    trigger().click();
-    fixture.detectChanges();
-    expect(rows().length).toBe(2);
     fixture.nativeElement.querySelector('label').click();
     fixture.detectChanges();
-    expect(rows().length).toBe(0);
+    expect(rows().length).toBe(2);
   });
 
   it('accepts the authoritative selection afterward', () => {

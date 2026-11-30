@@ -47,7 +47,7 @@
     <div>
       <app-channel-dropdown
         [label]="'ID'"
-        automationID="Id"
+        [automationID]="chanName"
         [selected]="selectedDeviceOption"
         [options]="deviceOptionList"
         (selectedChange)="onDeviceIDChange($event)"

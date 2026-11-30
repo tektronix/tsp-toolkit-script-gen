@@ -1,3 +1,10 @@
 // .host{
 //   background-color: var(--vscode-activityErrorBadge-foreground);
 // }
+
+.global-banner{
+    position: sticky;
+    z-index: 1000;
+    top: 0;
+    width: 100%;
+}

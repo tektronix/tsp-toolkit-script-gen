@@ -187,11 +187,11 @@ export class MainSweepComponent implements OnChanges {
     return (
       this.sweepChannels.length > 0 &&
       this.sweepChannels.every((sweepChannel) => {
-        const selectedDeviceId =
-          sweepChannel.start_stop_channel.common_chan_attributes.device_id;
-        return this.deviceList.some(
-          (device) => device._id === selectedDeviceId && device.is_valid
+        const { device } = resolveChannelDevice(
+          sweepChannel.start_stop_channel.common_chan_attributes,
+          this.deviceList,
         );
+        return device !== undefined;
       })
     );
   }

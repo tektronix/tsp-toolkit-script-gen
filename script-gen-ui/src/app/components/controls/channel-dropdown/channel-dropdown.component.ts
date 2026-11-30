@@ -33,6 +33,8 @@ import { Option } from '../../../model/chan_data/defaultChannel';
   ],
 })
 export class ChannelDropdownComponent implements ControlValueAccessor, OnInit {
+  private static nextInstanceId = 0;
+
   @Input() label: string | undefined;
   @Input() selected: Option | undefined;
   @Input() options: Option[] = [];
@@ -43,9 +45,7 @@ export class ChannelDropdownComponent implements ControlValueAccessor, OnInit {
   isOpen = false;
   activeIndex = 0;
 
-  get idPrefix(): string {
-    return `channel-dropdown-${encodeURIComponent(this.automationID ?? 'unnamed')}`;
-  }
+  readonly idPrefix = `channel-dropdown-instance-${ChannelDropdownComponent.nextInstanceId++}`;
 
   private onChange: ((value: Option) => void) | undefined;
 

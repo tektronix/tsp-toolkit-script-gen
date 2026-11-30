@@ -141,16 +141,18 @@ describe('ChannelDropdownComponent', () => {
     expect(rows().length).toBe(0);
   });
 
-  it('associates a unique label and list and announces the active option', () => {
+  it('keeps DOM ids unique for duplicate automation ids and announces the active option', () => {
     setOptions(['MSMU60-2', 'MSMU200-2']);
     const secondFixture = TestBed.createComponent(ChannelDropdownComponent);
-    secondFixture.componentInstance.automationID = 'step1';
+    secondFixture.componentInstance.automationID = 'bias1';
+    secondFixture.componentInstance.options = component.options;
+    secondFixture.componentInstance.selected = component.selected;
     secondFixture.detectChanges();
     const secondTrigger: HTMLButtonElement = secondFixture.nativeElement.querySelector('.select-trigger');
 
-    expect(trigger().id).toBe('channel-dropdown-bias1-trigger');
-    expect(trigger().getAttribute('data-automation-id')).toBe('bias1');
     expect(trigger().id).not.toBe(secondTrigger.id);
+    expect(trigger().getAttribute('data-automation-id')).toBe('bias1');
+    expect(secondTrigger.getAttribute('data-automation-id')).toBe('bias1');
     expect(fixture.nativeElement.querySelector('label').htmlFor).toBe(trigger().id);
     expect(trigger().getAttribute('aria-labelledby')).toBe(fixture.nativeElement.querySelector('label').id);
     expect(trigger().hasAttribute('aria-activedescendant')).toBeFalse();
@@ -159,9 +161,26 @@ describe('ChannelDropdownComponent', () => {
     fixture.detectChanges();
 
     const list: HTMLElement = fixture.nativeElement.querySelector('.options-list');
+    secondTrigger.click();
+    secondFixture.detectChanges();
+    const secondList: HTMLElement = secondFixture.nativeElement.querySelector('.options-list');
+
+    expect(list.id).not.toBe(secondList.id);
+    expect(list.getAttribute('aria-labelledby')).toBe(fixture.nativeElement.querySelector('label').id);
+    expect(secondList.getAttribute('aria-labelledby')).toBe(
+      secondFixture.nativeElement.querySelector('label').id,
+    );
+    expect(fixture.nativeElement.querySelector('label').id).not.toBe(
+      secondFixture.nativeElement.querySelector('label').id,
+    );
+    expect(rows()[0].id).not.toBe(
+      secondFixture.nativeElement.querySelector('.option').id,
+    );
     expect(trigger().getAttribute('aria-controls')).toBe(list.id);
     expect(trigger().getAttribute('aria-activedescendant')).toBe(rows()[0].id);
 
+    trigger().click();
+    fixture.detectChanges();
     trigger().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     fixture.detectChanges();
     expect(trigger().getAttribute('aria-activedescendant')).toBe(rows()[1].id);
@@ -192,4 +211,3 @@ describe('ChannelDropdownComponent', () => {
     expect(trigger().getAttribute('title')).toContain('(MSMU200-2)');
   });
 });
-

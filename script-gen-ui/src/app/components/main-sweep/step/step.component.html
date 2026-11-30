@@ -3,9 +3,7 @@
   [attr.aria-label]="'Step Component'"
   [ngClass]="{ active: isActive }"
   [style.border]="isActive ? '1px solid ' + color : null"
-  [style.background-color]="
-    isActive ? 'var(--vscode-editor-background)' : null
-  "
+  [style.background-color]="isActive ? 'var(--vscode-editor-background)' : null"
 >
   <div
     class="expander"
@@ -181,7 +179,11 @@
         <button
           class="timing"
           [class.stepList-open]="showStepList"
-          [attr.aria-label]="!selectedDeviceOption?.isValid || !listStep ?'EditStepList-Disabled':'EditStepList'"
+          [attr.aria-label]="
+            !selectedDeviceOption?.isValid || !listStep
+              ? 'EditStepList-Disabled'
+              : 'EditStepList'
+          "
           (click)="showStepListPopup()"
           [disabled]="!selectedDeviceOption?.isValid || !listStep"
         >
@@ -196,8 +198,9 @@
           (closeList)="closeStepListPopup()"
           (listOfPoints)="listOfStepPointsUpdate($event)"
           (updatedStepsOrPoints)="stepPointsUpdatefromList($event)"
-          (listPositionChange)="onStepListPositionChange($event)">
-        ></app-list>
+          (listPositionChange)="onStepListPositionChange($event)"
+        >
+        </app-list>
       </div>
     </div>
     <div>

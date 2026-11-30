@@ -153,8 +153,7 @@ describe('ChannelDropdownComponent', () => {
     expect(trigger().id).not.toBe(secondTrigger.id);
     expect(trigger().getAttribute('data-automation-id')).toBe('bias1');
     expect(secondTrigger.getAttribute('data-automation-id')).toBe('bias1');
-    expect(fixture.nativeElement.querySelector('label').htmlFor).toBe(trigger().id);
-    expect(trigger().getAttribute('aria-labelledby')).toBe(fixture.nativeElement.querySelector('label').id);
+    expect(trigger().getAttribute('aria-labelledby')).toBe(fixture.nativeElement.querySelector('.dropdown-label').id);
     expect(trigger().hasAttribute('aria-activedescendant')).toBeFalse();
 
     trigger().click();
@@ -166,12 +165,12 @@ describe('ChannelDropdownComponent', () => {
     const secondList: HTMLElement = secondFixture.nativeElement.querySelector('.options-list');
 
     expect(list.id).not.toBe(secondList.id);
-    expect(list.getAttribute('aria-labelledby')).toBe(fixture.nativeElement.querySelector('label').id);
+    expect(list.getAttribute('aria-labelledby')).toBe(fixture.nativeElement.querySelector('.dropdown-label').id);
     expect(secondList.getAttribute('aria-labelledby')).toBe(
-      secondFixture.nativeElement.querySelector('label').id,
+      secondFixture.nativeElement.querySelector('.dropdown-label').id,
     );
-    expect(fixture.nativeElement.querySelector('label').id).not.toBe(
-      secondFixture.nativeElement.querySelector('label').id,
+    expect(fixture.nativeElement.querySelector('.dropdown-label').id).not.toBe(
+      secondFixture.nativeElement.querySelector('.dropdown-label').id,
     );
     expect(rows()[0].id).not.toBe(
       secondFixture.nativeElement.querySelector('.option').id,
@@ -197,11 +196,25 @@ describe('ChannelDropdownComponent', () => {
     expect(rows().length).toBe(0);
   });
 
-  it('activates the control when clicking its associated label', () => {
+  it('does not open the list when clicking the label text', () => {
     setOptions(['MSMU60-2', 'MSMU200-2']);
-    fixture.nativeElement.querySelector('label').click();
+    fixture.nativeElement.querySelector('.dropdown-label').click();
+    fixture.detectChanges();
+    expect(rows().length).toBe(0);
+    expect(trigger().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('dismisses the open list when clicking the label text', () => {
+    setOptions(['MSMU60-2', 'MSMU200-2']);
+    trigger().click();
     fixture.detectChanges();
     expect(rows().length).toBe(2);
+
+    fixture.nativeElement.querySelector('.dropdown-label').click();
+    fixture.detectChanges();
+
+    expect(rows().length).toBe(0);
+    expect(trigger().getAttribute('aria-expanded')).toBe('false');
   });
 
   it('accepts the authoritative selection afterward', () => {

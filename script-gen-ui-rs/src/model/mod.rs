@@ -9,9 +9,15 @@ pub mod parameters;
 pub mod status;
 pub mod sweep;
 
-pub use channel::{BiasChannel, CommonChanAttributes, StepChannel, SweepChannel};
+pub use channel::{
+    BiasChannel, CommonChanAttributes, DeviceIdentity, DeviceIdentityChange, StepChannel,
+    SweepChannel,
+};
 pub use device::Device;
 pub use ipc::IpcData;
 pub use parameters::ParameterFloat;
 pub use status::{StatusMsg, StatusType};
-pub use sweep::{ServerData, StepGlobalParameters, SweepConfig, SweepModel, SweepTimingConfig};
+pub use sweep::{
+    resolve_channel_device, ServerData, StepGlobalParameters, SweepConfig, SweepModel,
+    SweepTimingConfig,
+};

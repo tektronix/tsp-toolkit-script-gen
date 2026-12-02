@@ -6,7 +6,7 @@ use crate::components::channel_card::{
     SourceLimitInputs, SourceRangeDropdown,
 };
 use crate::components::controls::InputPlain;
-use crate::model::{BiasChannel, Device};
+use crate::model::{BiasChannel, Device, DeviceIdentity, DeviceIdentityChange};
 
 #[component]
 pub fn BiasCard(
@@ -18,13 +18,14 @@ pub fn BiasCard(
     on_toggle: EventHandler<()>,
     on_activate: EventHandler<()>,
     on_change: EventHandler<BiasChannel>,
-    on_delete: EventHandler<String>,
-    on_device_change: EventHandler<(String, String)>,
+    on_delete: EventHandler<DeviceIdentity>,
+    on_device_change: EventHandler<DeviceIdentityChange>,
 ) -> Element {
     let attrs = &channel.common_chan_attributes;
-    let (options, device_valid) = device_options(&devices, &attrs.device_id);
+    let (options, selected) = device_options(&devices, attrs);
+    let device_valid = selected.is_valid;
     let disabled = !device_valid;
-    let device_id = attrs.device_id.clone();
+    let identity = attrs.device_identity();
 
     let attrs_changed = EventHandler::new({
         let channel = channel.clone();
@@ -57,20 +58,15 @@ pub fn BiasCard(
                 delete_label: "Delete Bias",
                 style: header_style(device_valid, is_active),
                 on_toggle,
-                on_delete: {
-                    let id = device_id.clone();
-                    move |()| on_delete.call(id.clone())
-                },
+                on_delete: move |()| on_delete.call(identity.clone()),
             }
             if expanded {
                 div { class: "input-group",
                     DeviceIdDropdown {
+                        attrs: attrs.clone(),
                         options,
-                        selected: device_id.clone(),
-                        on_change: {
-                            let old = device_id.clone();
-                            move |new: String| on_device_change.call((old.clone(), new))
-                        },
+                        selected,
+                        on_change: on_device_change,
                     }
                     div {
                         InputPlain {

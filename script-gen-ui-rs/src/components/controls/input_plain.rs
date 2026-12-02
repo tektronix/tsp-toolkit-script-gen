@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use super::automation_id;
-use super::dom::{input_from_focus, input_from_keyboard};
+use super::dom::{input_from_focus, input_from_keyboard, select_focused_input_soon};
 use crate::util::si::{format_si, parse_to_decimal};
 
 /// Text input showing an SI-formatted value (e.g. `1.5 mV`). Accepts SI
@@ -60,6 +60,8 @@ pub fn InputPlain(
                         if let Some(input) = input_from_keyboard(&evt) {
                             commit(input);
                         }
+                    } else if evt.key() == Key::Tab {
+                        select_focused_input_soon();
                     }
                 },
             }

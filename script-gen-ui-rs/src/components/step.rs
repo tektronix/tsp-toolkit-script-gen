@@ -8,7 +8,9 @@ use crate::components::channel_card::{
 use crate::components::controls::{automation_id, InputNumeric, InputPlain, InputToggle};
 use crate::components::draggable::Position;
 use crate::components::list::{ListPopup, NamedList};
-use crate::model::{Device, StepChannel, StepGlobalParameters};
+use crate::model::{
+    Device, DeviceIdentity, DeviceIdentityChange, StepChannel, StepGlobalParameters,
+};
 
 #[component]
 pub fn StepCard(
@@ -24,17 +26,18 @@ pub fn StepCard(
     on_activate: EventHandler<()>,
     on_change: EventHandler<StepChannel>,
     on_globals_change: EventHandler<StepGlobalParameters>,
-    on_delete: EventHandler<String>,
-    on_device_change: EventHandler<(String, String)>,
+    on_delete: EventHandler<DeviceIdentity>,
+    on_device_change: EventHandler<DeviceIdentityChange>,
     on_show_list: EventHandler<bool>,
     on_list_position: EventHandler<Position>,
 ) -> Element {
     let ssc = &channel.start_stop_channel;
     let attrs = &ssc.common_chan_attributes;
-    let (options, device_valid) = device_options(&devices, &attrs.device_id);
+    let (options, selected) = device_options(&devices, attrs);
+    let device_valid = selected.is_valid;
     let disabled = !device_valid;
     let list_step = globals.list_step;
-    let device_id = attrs.device_id.clone();
+    let identity = attrs.device_identity();
 
     let attrs_changed = EventHandler::new({
         let channel = channel.clone();
@@ -87,20 +90,15 @@ pub fn StepCard(
                 delete_label: "Delete Step",
                 style: header_style(device_valid, is_active),
                 on_toggle,
-                on_delete: {
-                    let id = device_id.clone();
-                    move |()| on_delete.call(id.clone())
-                },
+                on_delete: move |()| on_delete.call(identity.clone()),
             }
             if expanded {
                 div { class: "input-group",
                     DeviceIdDropdown {
+                        attrs: attrs.clone(),
                         options,
-                        selected: device_id.clone(),
-                        on_change: {
-                            let old = device_id.clone();
-                            move |new: String| on_device_change.call((old.clone(), new))
-                        },
+                        selected,
+                        on_change: on_device_change,
                     }
                     div { class: "numeric-control",
                         InputNumeric {

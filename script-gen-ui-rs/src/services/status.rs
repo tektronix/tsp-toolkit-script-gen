@@ -18,8 +18,15 @@ impl StatusState {
         *self.generation.write() += 1;
     }
 
-    pub fn show_temporary(&mut self, msg: StatusMsg, timeout_ms: u32) {
+    /// Shows `msg` and clears it after its own `timeout_ms`, falling back to
+    /// `default_ms`. A timeout of 0 keeps the message until the next update.
+    pub fn show_temporary(&mut self, msg: StatusMsg, default_ms: u64) {
+        let timeout_ms = msg.timeout_ms.unwrap_or(default_ms);
         self.show(msg);
+        if timeout_ms == 0 {
+            return;
+        }
+        let timeout_ms = u32::try_from(timeout_ms).unwrap_or(u32::MAX);
         let my_generation = *self.generation.peek();
         let mut state = *self;
         spawn(async move {

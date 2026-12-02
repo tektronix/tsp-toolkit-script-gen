@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use super::automation_id;
-use super::dom::{input_from_focus, input_from_keyboard};
+use super::dom::{input_from_focus, input_from_keyboard, select_focused_input_soon};
 use crate::util::si::format_number;
 
 /// Numeric input that commits on blur or Enter. Non-integer values are floored
@@ -58,6 +58,8 @@ pub fn InputNumeric(
                         if let Some(input) = input_from_keyboard(&evt) {
                             commit(input);
                         }
+                    } else if evt.key() == Key::Tab {
+                        select_focused_input_soon();
                     }
                 },
             }

@@ -24,9 +24,29 @@ pub struct CommonChanAttributes {
     #[serde(default)]
     pub sense_mode: Option<ParameterString>,
     pub device_id: String,
+    /// Module model of the assigned device. Empty for sessions saved before
+    /// TSP-Link support; the backend backfills it on load.
+    #[serde(default)]
+    pub device_model: String,
 }
 
 impl CommonChanAttributes {
+    /// The (address, model) pair that identifies the channel's device. With
+    /// TSP-Link, the same address can exist on several nodes with different
+    /// modules, so the address alone is not unique.
+    #[must_use]
+    pub fn device_identity(&self) -> DeviceIdentity {
+        DeviceIdentity {
+            device_id: self.device_id.clone(),
+            device_model: self.device_model.clone(),
+        }
+    }
+
+    #[must_use]
+    pub fn matches_device(&self, identity: &DeviceIdentity) -> bool {
+        self.device_id == identity.device_id && self.device_model == identity.device_model
+    }
+
     #[must_use]
     pub fn is_voltage_source(&self) -> bool {
         self.source_function.value == "Voltage"
@@ -46,6 +66,20 @@ impl CommonChanAttributes {
             "A"
         }
     }
+}
+
+/// Identifies a device by address and module model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceIdentity {
+    pub device_id: String,
+    pub device_model: String,
+}
+
+/// A channel being moved from one device to another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceIdentityChange {
+    pub old: DeviceIdentity,
+    pub new: DeviceIdentity,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

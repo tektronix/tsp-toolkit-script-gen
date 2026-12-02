@@ -9,7 +9,7 @@ pub mod input_plain;
 pub mod input_toggle;
 pub mod tooltip;
 
-pub use channel_dropdown::{ChannelDropdown, ChannelOption};
+pub use channel_dropdown::{channel_device_options, ChannelDropdown, ChannelOption};
 pub use dropdown::Dropdown;
 pub use icons::{Icon, IconKind};
 pub use input_numeric::InputNumeric;

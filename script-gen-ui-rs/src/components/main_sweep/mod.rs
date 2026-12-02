@@ -14,15 +14,13 @@ use crate::components::controls::dom::scroll_into_view;
 use crate::components::plot::{plot_item_id, PlotContainer};
 use crate::components::timing::Timing;
 use crate::model::SweepConfig;
-use crate::services::status::use_status;
-use crate::services::websocket::{use_app_data, use_backend};
+use crate::services::websocket::{use_app_data, use_backend, Backend};
 use sections::{BiasSection, StepSection, SweepSection};
 
 #[component]
-pub fn MainSweep(config: SweepConfig) -> Element {
+pub fn MainSweep(config: SweepConfig, is_script_open: bool) -> Element {
     let data = use_app_data();
     let backend = use_backend();
-    let mut status = use_status();
     let mut state = use_context_provider(|| MainState::new(data, backend));
 
     // Runs whenever new configuration arrives from the backend.
@@ -34,9 +32,6 @@ pub fn MainSweep(config: SweepConfig) -> Element {
         state.assign_colors(&config);
         if config.sweep_channels.is_empty() {
             state.set_section_expanded(ChannelKind::Sweep, false);
-        }
-        if let Some(msg) = config.status_msg.clone() {
-            status.show_temporary(msg, 5000);
         }
         if revision > 0 {
             if let Some(uuid) = state.active_uuid(&config) {
@@ -76,11 +71,20 @@ pub fn MainSweep(config: SweepConfig) -> Element {
                             }
                         }
                     }
-                    div {
+                    div { class: "script-actions",
+                        button {
+                            aria_label: "SaveAsScript",
+                            class: "open-script",
+                            title: "Choose a location and generate the script",
+                            onclick: move |_| Backend::request_save_as_location(),
+                            "Save As"
+                        }
                         button {
                             aria_label: "OpenScript",
                             class: "open-script",
-                            title: "Open generated script",
+                            class: if is_script_open { "script-open" },
+                            aria_pressed: is_script_open,
+                            title: "Regenerate and open the current session’s script",
                             onclick: move |_| backend.open_script(),
                             "Open Script"
                         }

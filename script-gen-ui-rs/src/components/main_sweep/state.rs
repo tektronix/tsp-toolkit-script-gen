@@ -8,7 +8,7 @@ use gloo_timers::future::TimeoutFuture;
 use crate::components::controls::dom::scroll_into_view;
 use crate::components::draggable::Position;
 use crate::components::plot::plot_item_id;
-use crate::model::SweepConfig;
+use crate::model::{DeviceIdentity, DeviceIdentityChange, SweepConfig};
 use crate::services::websocket::{AppData, Backend};
 
 pub const COLORS: [&str; 7] = [
@@ -224,26 +224,42 @@ impl MainState {
         self.reallocate(&format!("add,{}", kind.as_str()), |_| {});
     }
 
-    pub fn remove_channel(&mut self, kind: ChannelKind, device_id: &str) {
+    pub fn remove_channel(&mut self, kind: ChannelKind, identity: &DeviceIdentity) {
         self.reallocate(
-            &format!("remove,{},{device_id}", kind.as_str()),
+            &format!(
+                "remove,{},{},{}",
+                kind.as_str(),
+                identity.device_id,
+                identity.device_model
+            ),
             |c| match kind {
                 ChannelKind::Bias => c
                     .bias_channels
-                    .retain(|ch| ch.common_chan_attributes.device_id != device_id),
+                    .retain(|ch| !ch.common_chan_attributes.matches_device(identity)),
                 ChannelKind::Step => c.step_channels.retain(|ch| {
-                    ch.start_stop_channel.common_chan_attributes.device_id != device_id
+                    !ch.start_stop_channel
+                        .common_chan_attributes
+                        .matches_device(identity)
                 }),
                 ChannelKind::Sweep => c.sweep_channels.retain(|ch| {
-                    ch.start_stop_channel.common_chan_attributes.device_id != device_id
+                    !ch.start_stop_channel
+                        .common_chan_attributes
+                        .matches_device(identity)
                 }),
             },
         );
     }
 
-    pub fn change_device(&mut self, kind: ChannelKind, old_id: &str, new_id: &str) {
+    pub fn change_device(&mut self, kind: ChannelKind, change: &DeviceIdentityChange) {
         self.reallocate(
-            &format!("update,{},{old_id},{new_id}", kind.as_str()),
+            &format!(
+                "update,{},{},{},{},{}",
+                kind.as_str(),
+                change.old.device_id,
+                change.new.device_id,
+                change.old.device_model,
+                change.new.device_model
+            ),
             |_| {},
         );
     }

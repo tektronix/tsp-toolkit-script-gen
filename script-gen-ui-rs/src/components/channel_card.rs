@@ -3,35 +3,27 @@
 use dioxus::prelude::*;
 
 use crate::components::controls::{
-    ChannelDropdown, ChannelOption, Dropdown, Icon, IconKind, InputPlain, InputToggle,
+    channel_device_options, ChannelDropdown, ChannelOption, Dropdown, Icon, IconKind, InputPlain,
+    InputToggle,
 };
-use crate::model::{CommonChanAttributes, Device};
+use crate::model::{CommonChanAttributes, Device, DeviceIdentityChange};
 
-/// Devices offered in a channel's ID dropdown: those not in use plus the one
-/// the channel already owns. Returns the options and whether the selection is
-/// valid for the connected system.
+/// Devices offered in a channel's ID dropdown plus the current selection.
+/// The selection is only valid when its address/model pair resolves to a
+/// single valid device in the connected system.
 #[must_use]
-pub fn device_options(devices: &[Device], current_id: &str) -> (Vec<ChannelOption>, bool) {
-    let options: Vec<ChannelOption> = devices
-        .iter()
-        .filter(|d| !d.in_use || d.id() == current_id)
-        .map(|d| ChannelOption {
-            value: d.id().to_string(),
-            is_valid: d.is_valid,
-        })
-        .collect();
-    let selected_valid = options
-        .iter()
-        .find(|o| o.value == current_id)
-        .is_some_and(|o| o.is_valid);
-    (options, selected_valid)
+pub fn device_options(
+    devices: &[Device],
+    attrs: &CommonChanAttributes,
+) -> (Vec<ChannelOption>, ChannelOption) {
+    channel_device_options(attrs, devices)
 }
 
 /// Inline style for a card and its header, mirroring the Angular bindings.
 #[must_use]
 pub fn card_style(is_active: bool, color: &str) -> String {
     if is_active {
-        format!("border: 1px solid {color}; background-color: var(--vscode-activityErrorBadge-foreground);")
+        format!("border: 1px solid {color}; background-color: var(--vscode-editor-background);")
     } else {
         String::new()
     }
@@ -95,20 +87,32 @@ pub fn ChannelHeader(
     }
 }
 
+/// The channel's device selector. Emits the old and new device identity when
+/// the user picks a different, valid device; picking the invalid placeholder
+/// does nothing.
 #[component]
 pub fn DeviceIdDropdown(
+    attrs: CommonChanAttributes,
     options: Vec<ChannelOption>,
-    selected: String,
-    on_change: EventHandler<String>,
+    selected: ChannelOption,
+    on_change: EventHandler<DeviceIdentityChange>,
 ) -> Element {
+    let old = attrs.device_identity();
     rsx! {
         div {
             ChannelDropdown {
                 label: "ID",
-                automation_id: "Id",
+                automation_id: attrs.chan_name.clone(),
                 selected,
                 options,
-                on_change,
+                on_change: move |option: ChannelOption| {
+                    if option.is_valid {
+                        on_change.call(DeviceIdentityChange {
+                            old: old.clone(),
+                            new: option.identity,
+                        });
+                    }
+                },
             }
         }
     }

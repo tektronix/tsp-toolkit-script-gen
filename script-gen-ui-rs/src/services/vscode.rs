@@ -3,7 +3,51 @@
 use std::cell::RefCell;
 
 use js_sys::{Function, Reflect};
+use wasm_bindgen::prelude::Closure;
 use wasm_bindgen::{JsCast, JsValue};
+use web_sys::MessageEvent;
+
+/// Messages the extension host posts back to the webview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostMessage {
+    /// The file chosen in the native Save As dialog.
+    SaveAsTarget(String),
+    /// Whether the generated script is open in an editor tab the host owns.
+    ScriptEditorState(bool),
+}
+
+impl HostMessage {
+    fn parse(data: &JsValue) -> Option<Self> {
+        if !data.is_object() {
+            return None;
+        }
+        let field = |name: &str| Reflect::get(data, &JsValue::from_str(name)).ok();
+        match field("command")?.as_string()?.as_str() {
+            "save_as_target" => field("path")?
+                .as_string()
+                .filter(|p| !p.is_empty())
+                .map(Self::SaveAsTarget),
+            "script_editor_state" => field("isOpen")?.as_bool().map(Self::ScriptEditorState),
+            _ => None,
+        }
+    }
+}
+
+/// Subscribes to `window` `message` events for the lifetime of the page. The
+/// Angular UI handled both host replies in one listener; so do we, because
+/// separate listeners caused Save As replies to be dropped.
+pub fn listen(mut handler: impl FnMut(HostMessage) + 'static) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let closure = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
+        if let Some(message) = HostMessage::parse(&event.data()) {
+            handler(message);
+        }
+    });
+    let _ = window.add_event_listener_with_callback("message", closure.as_ref().unchecked_ref());
+    closure.forget();
+}
 
 /// Cached result of `acquireVsCodeApi`.
 enum Api {

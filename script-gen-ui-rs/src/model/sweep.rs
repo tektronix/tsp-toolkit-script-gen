@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::channel::{BiasChannel, StepChannel, SweepChannel};
+use super::channel::{BiasChannel, CommonChanAttributes, StepChannel, SweepChannel};
 use super::device::Device;
 use super::parameters::{ParameterFloat, ParameterInt, ParameterString};
 use super::status::StatusMsg;
@@ -75,9 +75,48 @@ impl SweepConfig {
         self.device_list.iter().any(|d| !d.in_use && d.is_valid)
     }
 
+    /// Finds the valid device a channel is assigned to, matching on both the
+    /// address and the module model. Returns a user-facing reason otherwise.
+    pub fn resolve_channel_device(&self, attrs: &CommonChanAttributes) -> Result<&Device, String> {
+        resolve_channel_device(attrs, &self.device_list)
+    }
+
+    /// True when there is at least one sweep channel and every sweep channel
+    /// is assigned to a valid device. Gates the sweep-wide controls.
     #[must_use]
-    pub fn find_device(&self, device_id: &str) -> Option<&Device> {
-        self.device_list.iter().find(|d| d.id() == device_id)
+    pub fn has_valid_sweep_device(&self) -> bool {
+        !self.sweep_channels.is_empty()
+            && self.sweep_channels.iter().all(|s| {
+                self.resolve_channel_device(&s.start_stop_channel.common_chan_attributes)
+                    .is_ok()
+            })
+    }
+}
+
+/// Equivalent of `resolveChannelDevice` in the Angular UI.
+pub fn resolve_channel_device<'a>(
+    attrs: &CommonChanAttributes,
+    devices: &'a [Device],
+) -> Result<&'a Device, String> {
+    if attrs.device_model.is_empty() {
+        return Err(format!(
+            "Device {}: model is missing. Select a model explicitly.",
+            attrs.device_id
+        ));
+    }
+    let mut candidates = devices
+        .iter()
+        .filter(|d| d.id() == attrs.device_id && d.model == attrs.device_model);
+    match (candidates.next(), candidates.next()) {
+        (Some(_), Some(_)) => Err(format!(
+            "Ambiguous device {} ({}). Select a unique device.",
+            attrs.device_id, attrs.device_model
+        )),
+        (Some(device), None) if device.is_valid => Ok(device),
+        _ => Err(format!(
+            "Device {} ({}) is unavailable. Select a replacement.",
+            attrs.device_id, attrs.device_model
+        )),
     }
 }
 

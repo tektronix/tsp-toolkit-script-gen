@@ -41,6 +41,14 @@ input:focus {
 
 /* ---------------------------------------------------------------- banner */
 
+/* Keep the banner pinned above the scrolling columns. */
+.global-banner {
+  display: block;
+  position: sticky;
+  z-index: 1000;
+  top: 0;
+}
+
 .banner-display {
   display: flex;
   align-items: center;
@@ -146,32 +154,34 @@ button.timing:disabled {
   border-color: var(--vscode-editorWidget-border, var(--vscode-input-border));
 }
 
+.script-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .open-script {
+  box-sizing: border-box;
+  /* Opening the adjacent editor narrows the webview; keep the label on one line. */
+  white-space: nowrap;
   border-radius: 13px;
   background-color: transparent;
   color: var(--vscode-editor-foreground);
-  border-color: var(--vscode-activityBarBadge-background);
-  border-style: solid;
-  border-width: thin;
+  border: 1px solid var(--vscode-activityBarBadge-background);
   padding: 5px 15px;
   cursor: pointer;
   position: relative;
 }
 
-.open-script:hover::after {
-  content: attr(title);
-  position: absolute;
-  bottom: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  background-color: var(--vscode-tooltip-background);
-  color: var(--vscode-tooltip-foreground);
-  padding: 4px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  white-space: nowrap;
-  z-index: 1000;
-  margin-bottom: 5px;
+button.open-script.script-open {
+  outline: 1px solid -webkit-focus-ring-color;
+  outline-offset: -1px;
+}
+
+/* Mouse focus must not look like the script-open indicator after a tab closes. */
+.open-script:focus:not(:focus-visible):not(.script-open) {
+  outline: none;
 }
 
 /* Section header rows (Bias / Step / Sweep). */
@@ -198,7 +208,8 @@ button.timing:disabled {
 }
 
 .button-icon:disabled,
-.button-icon[disabled] {
+.button-icon[disabled],
+.checkbox input[disabled] {
   color: var(--vscode-badge-background);
   cursor: not-allowed;
 }
@@ -387,13 +398,13 @@ button.timing:disabled {
 
 .dropdown label,
 .channel-dropdown label,
+.channel-dropdown .dropdown-label,
 .input-numeric label,
 .input-plain label {
   margin-bottom: 5px;
 }
 
-.dropdown select,
-.channel-dropdown select {
+.dropdown select {
   width: 100%;
   background-color: var(--vscode-input-background);
   color: var(--vscode-input-foreground);
@@ -420,7 +431,6 @@ button.timing:disabled {
 }
 
 .dropdown select:disabled,
-.channel-dropdown select:disabled,
 .input-numeric input:disabled,
 .input-plain input:disabled {
   background-color: var(
@@ -440,10 +450,105 @@ button.timing:disabled {
   margin: 0;
 }
 
-.channel-dropdown select.invalid-select {
+/* Channel device combobox: a trigger button plus a floating listbox that
+   shows the address and module model of each device. */
+.channel-dropdown .select-wrapper {
+  position: relative;
+  width: 100%;
+}
+
+.channel-dropdown .select-trigger {
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 27px;
+  background-color: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: 5px;
+  padding: 4px 24px 4px 4px;
+  text-align: left;
+  font: inherit;
+  cursor: default;
+}
+
+.channel-dropdown .select-trigger:focus {
+  outline: 1px solid -webkit-focus-ring-color;
+  outline-offset: -1px;
+}
+
+.channel-dropdown .select-trigger.invalid-select {
   border: 2px solid var(--vscode-editorOverviewRuler-errorForeground);
 }
 
+.channel-dropdown .selected-text {
+  display: block;
+  min-height: 1.2em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.channel-dropdown .select-arrow {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  width: 5px;
+  height: 5px;
+  margin-top: -4px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.channel-dropdown .options-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 1000;
+  box-sizing: border-box;
+  min-width: 100%;
+  width: max-content;
+  max-width: 90vw;
+  /* 5 options of 24px plus the border. */
+  max-height: 122px;
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  list-style: none;
+  background-color: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: 5px;
+}
+
+.channel-dropdown .option {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 24px;
+  padding: 0 8px 0 4px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.channel-dropdown .option-id {
+  margin-right: 8px;
+}
+
+.channel-dropdown .option.active {
+  background-color: var(--vscode-list-hoverBackground);
+}
+
+.channel-dropdown .option.chosen {
+  background-color: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+
+.channel-dropdown .option.invalid-option,
 .invalid-option {
   color: var(--vscode-editorOverviewRuler-errorForeground);
 }

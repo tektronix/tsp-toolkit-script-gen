@@ -49,6 +49,22 @@ impl Backend {
         self.send(&IpcData::new("open_script", "", "{}".to_string()));
     }
 
+    /// Save As step 1: ask the extension for a destination. It replies with
+    /// `save_as_target`, which is forwarded via [`Backend::save_as`].
+    pub fn request_save_as_location() {
+        vscode::post_message("save_as_generated_script", None);
+    }
+
+    /// Save As step 2: have the backend generate straight into `path`. This is
+    /// a one-time override and does not change the session's output path.
+    pub fn save_as(&self, path: &str) {
+        self.send(&IpcData::new(
+            "save_as_generated_script",
+            path,
+            "{}".to_string(),
+        ));
+    }
+
     fn send_config(&self, request_type: &str, info: &str, config: &SweepConfig) {
         let model = SweepModel {
             sweep_config: config.clone(),
@@ -216,6 +232,9 @@ fn new_message_id() -> String {
     )
 }
 
+/// Default banner duration for backend status messages without a `timeout_ms`.
+const STATUS_DEFAULT_MS: u64 = 5000;
+
 fn process_server_data(message: &str, mut data: AppData, mut status: StatusState) {
     status.show(StatusMsg::new(StatusType::Info, "Loading data..."));
 
@@ -228,6 +247,12 @@ fn process_server_data(message: &str, mut data: AppData, mut status: StatusState
         }
     };
 
+    // Shows the backend's status message, or clears the banner when there is none.
+    let show_status = |status: &mut StatusState, msg: Option<StatusMsg>| match msg {
+        Some(msg) => status.show_temporary(msg, STATUS_DEFAULT_MS),
+        None => status.clear(),
+    };
+
     match ipc.request_type.as_str() {
         "initial_response" | "evaluated_response" | "reset_response" => {
             match ipc.request_type.as_str() {
@@ -237,18 +262,47 @@ fn process_server_data(message: &str, mut data: AppData, mut status: StatusState
             }
             match serde_json::from_str::<ServerData>(&ipc.json_value) {
                 Ok(server) => {
-                    data.sweep_config.set(Some(server.sweep_model.sweep_config));
+                    let config = server.sweep_model.sweep_config;
+                    show_status(&mut status, config.status_msg.clone());
+                    data.sweep_config.set(Some(config));
                     *data.revision.write() += 1;
                 }
-                Err(e) => log_error(&format!("sweep_model missing or invalid: {e}")),
+                Err(e) => {
+                    log_error(&format!("sweep_model missing or invalid: {e}"));
+                    status.clear();
+                }
             }
         }
-        "open_script" => vscode::post_message("open_script", None),
-        "empty_system_config_error" => log("Empty system config error received"),
-        other => log(&format!("Unhandled request_type: {other}")),
+        "open_script" => {
+            vscode::post_message("open_script", None);
+            let msg = data
+                .sweep_config
+                .peek()
+                .as_ref()
+                .and_then(|c| c.status_msg.clone());
+            show_status(&mut status, msg);
+        }
+        "save_as_generated_script" => {
+            // Generation into the chosen file finished; have the host open it.
+            vscode::post_message("open_saved_script", Some(&ipc.additional_info));
+            status.clear();
+        }
+        "script_generation_error" => match serde_json::from_str::<StatusMsg>(&ipc.json_value) {
+            Ok(msg) => status.show(msg),
+            Err(e) => {
+                log_error(&format!("script_generation_error payload invalid: {e}"));
+                status.show_error("Script generation failed");
+            }
+        },
+        "empty_system_config_error" => {
+            log("Empty system config error received");
+            status.clear();
+        }
+        other => {
+            log(&format!("Unhandled request_type: {other}"));
+            status.clear();
+        }
     }
-
-    status.clear();
 }
 
 pub fn use_app_data() -> AppData {

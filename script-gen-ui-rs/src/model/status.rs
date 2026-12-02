@@ -24,6 +24,10 @@ pub struct StatusMsg {
     pub message: String,
     #[serde(default)]
     pub time_stamp: String,
+    /// How long the banner shows the message. `None` uses the default;
+    /// `Some(0)` keeps it until the next status update.
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
 }
 
 impl StatusMsg {
@@ -33,6 +37,7 @@ impl StatusMsg {
             status_type,
             message: message.into(),
             time_stamp: String::new(),
+            timeout_ms: None,
         }
     }
 }

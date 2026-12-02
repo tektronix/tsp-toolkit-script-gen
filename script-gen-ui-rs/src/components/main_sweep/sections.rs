@@ -7,7 +7,7 @@ use crate::components::controls::{automation_id, InputNumeric};
 use crate::components::list::{ListPopup, NamedList};
 use crate::components::step::StepCard;
 use crate::components::sweep::SweepCard;
-use crate::model::SweepConfig;
+use crate::model::{DeviceIdentity, DeviceIdentityChange, SweepConfig};
 
 #[component]
 pub fn BiasSection(config: SweepConfig, has_available: bool) -> Element {
@@ -40,16 +40,16 @@ pub fn BiasSection(config: SweepConfig, has_available: bool) -> Element {
                                     on_toggle: move |()| state.toggle_channel(&u1),
                                     on_activate: move |()| state.activate(ChannelKind::Bias, i, &u2),
                                     on_change: move |updated: crate::model::BiasChannel| state.evaluate(|c| {
+                                        let identity = updated.common_chan_attributes.device_identity();
                                         if let Some(slot) = c.bias_channels.iter_mut().find(|b| {
-                                            b.common_chan_attributes.device_id
-                                                == updated.common_chan_attributes.device_id
+                                            b.common_chan_attributes.matches_device(&identity)
                                         }) {
                                             *slot = updated;
                                         }
                                     }),
-                                    on_delete: move |id: String| state.remove_channel(ChannelKind::Bias, &id),
-                                    on_device_change: move |(old, new): (String, String)| {
-                                        state.change_device(ChannelKind::Bias, &old, &new);
+                                    on_delete: move |id: DeviceIdentity| state.remove_channel(ChannelKind::Bias, &id),
+                                    on_device_change: move |change: DeviceIdentityChange| {
+                                        state.change_device(ChannelKind::Bias, &change);
                                     },
                                 }
                             }
@@ -96,17 +96,17 @@ pub fn StepSection(config: SweepConfig, has_available: bool) -> Element {
                                     on_toggle: move |()| state.toggle_channel(&u1),
                                     on_activate: move |()| state.activate(ChannelKind::Step, i, &u2),
                                     on_change: move |updated: crate::model::StepChannel| state.evaluate(|c| {
+                                        let identity = updated.start_stop_channel.common_chan_attributes.device_identity();
                                         if let Some(slot) = c.step_channels.iter_mut().find(|s| {
-                                            s.start_stop_channel.common_chan_attributes.device_id
-                                                == updated.start_stop_channel.common_chan_attributes.device_id
+                                            s.start_stop_channel.common_chan_attributes.matches_device(&identity)
                                         }) {
                                             *slot = updated;
                                         }
                                     }),
                                     on_globals_change: move |g| state.evaluate(|c| c.step_global_parameters = g),
-                                    on_delete: move |id: String| state.remove_channel(ChannelKind::Step, &id),
-                                    on_device_change: move |(old, new): (String, String)| {
-                                        state.change_device(ChannelKind::Step, &old, &new);
+                                    on_delete: move |id: DeviceIdentity| state.remove_channel(ChannelKind::Step, &id),
+                                    on_device_change: move |change: DeviceIdentityChange| {
+                                        state.change_device(ChannelKind::Step, &change);
                                     },
                                     on_show_list: move |open| {
                                         state.step_list_open.write().insert(u3.clone(), open);
@@ -131,6 +131,10 @@ pub fn SweepSection(config: SweepConfig, has_available: bool) -> Element {
     let is_list_sweep = config.sweep_global_parameters.list_sweep;
     let sweep_points = config.sweep_global_parameters.sweep_points.value;
     let show_list = *state.show_sweep_list.read();
+    // Sweep-wide controls are only usable while every sweep channel has a
+    // valid device (TSP-2075).
+    let sweep_valid = config.has_valid_sweep_device();
+    let edit_disabled = !is_list_sweep || !sweep_valid;
 
     let sweep_lists: Vec<NamedList> = config
         .sweep_channels
@@ -140,9 +144,7 @@ pub fn SweepSection(config: SweepConfig, has_available: bool) -> Element {
             NamedList {
                 chan_name: attrs.chan_name.clone(),
                 list: s.start_stop_channel.list.clone(),
-                is_device_valid: config
-                    .find_device(&attrs.device_id)
-                    .is_some_and(|d| d.is_valid),
+                is_device_valid: config.resolve_channel_device(attrs).is_ok(),
             }
         })
         .collect();
@@ -163,6 +165,7 @@ pub fn SweepSection(config: SweepConfig, has_available: bool) -> Element {
                         label: "Number of Points",
                         automation_id: "SweepPoints",
                         value: f64::from(sweep_points),
+                        disabled: !sweep_valid,
                         on_change: move |v: f64| state.evaluate(|c| {
                             c.sweep_global_parameters.sweep_points.value = v as i32;
                         }),
@@ -175,6 +178,7 @@ pub fn SweepSection(config: SweepConfig, has_available: bool) -> Element {
                             id: "isListSweep",
                             aria_label: "listSweep",
                             checked: is_list_sweep,
+                            disabled: !sweep_valid,
                             onchange: move |evt: FormEvent| state.evaluate(|c| {
                                 c.sweep_global_parameters.list_sweep = evt.checked();
                             }),
@@ -188,8 +192,8 @@ pub fn SweepSection(config: SweepConfig, has_available: bool) -> Element {
                         button {
                             class: "timing",
                             class: if show_list { "sweepList-open" },
-                            aria_label: "{automation_id(\"EditSweepList\", !is_list_sweep)}",
-                            disabled: !is_list_sweep,
+                            aria_label: "{automation_id(\"EditSweepList\", edit_disabled)}",
+                            disabled: edit_disabled,
                             onclick: move |_| state.show_sweep_list.set(true),
                             "Edit"
                         }
@@ -197,6 +201,7 @@ pub fn SweepSection(config: SweepConfig, has_available: bool) -> Element {
                             ListPopup {
                                 lists: sweep_lists.clone(),
                                 points_or_steps: sweep_points,
+                                points_editable: sweep_valid,
                                 initial_position: *state.sweep_list_position.read(),
                                 on_position_change: move |pos| state.sweep_list_position.set(Some(pos)),
                                 on_close: move |()| state.show_sweep_list.set(false),
@@ -234,16 +239,16 @@ pub fn SweepSection(config: SweepConfig, has_available: bool) -> Element {
                                 on_toggle: move |()| state.toggle_channel(&u1),
                                 on_activate: move |()| state.activate(ChannelKind::Sweep, i, &u2),
                                 on_change: move |updated: crate::model::SweepChannel| state.evaluate(|c| {
+                                    let identity = updated.start_stop_channel.common_chan_attributes.device_identity();
                                     if let Some(slot) = c.sweep_channels.iter_mut().find(|s| {
-                                        s.start_stop_channel.common_chan_attributes.device_id
-                                            == updated.start_stop_channel.common_chan_attributes.device_id
+                                        s.start_stop_channel.common_chan_attributes.matches_device(&identity)
                                     }) {
                                         *slot = updated;
                                     }
                                 }),
-                                on_delete: move |id: String| state.remove_channel(ChannelKind::Sweep, &id),
-                                on_device_change: move |(old, new): (String, String)| {
-                                    state.change_device(ChannelKind::Sweep, &old, &new);
+                                on_delete: move |id: DeviceIdentity| state.remove_channel(ChannelKind::Sweep, &id),
+                                on_device_change: move |change: DeviceIdentityChange| {
+                                    state.change_device(ChannelKind::Sweep, &change);
                                 },
                             }
                         }

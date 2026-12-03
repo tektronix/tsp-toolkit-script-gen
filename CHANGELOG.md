@@ -28,7 +28,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 - In List editing window, Tab key moves control to the next input.
 - Sweep points input, list checkbox and Edit list button disabled when any of the sweep channels are invalid.
 - Added active highlighting to the 'Open Script' button when clicked to open the corresponding script.
-- Tab key can be used to sumbmit value and move to next control.
+- Tab key can be used to submit a value and move to the next control.
 
 ### Fixed
 - Waiting on more than two other channels of the same role no longer skips one of them

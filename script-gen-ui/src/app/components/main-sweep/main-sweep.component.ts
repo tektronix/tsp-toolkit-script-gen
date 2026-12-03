@@ -452,6 +452,18 @@ export class MainSweepComponent implements OnChanges {
     }
   }
 
+  trackBiasChannel(_index: number, channel: BiasChannel): string {
+    return channel.common_chan_attributes.uuid;
+  }
+
+  trackStepChannel(_index: number, channel: StepChannel): string {
+    return channel.start_stop_channel.common_chan_attributes.uuid;
+  }
+
+  trackSweepChannel(_index: number, channel: SweepChannel): string {
+    return channel.start_stop_channel.common_chan_attributes.uuid;
+  }
+
   updateStepChannelsConfig(updatedStepChannel: StepChannel) {
     const attributes = updatedStepChannel.start_stop_channel.common_chan_attributes;
     const index = this.channelIndex(

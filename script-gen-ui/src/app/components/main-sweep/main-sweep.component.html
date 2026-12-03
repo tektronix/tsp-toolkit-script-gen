@@ -103,7 +103,7 @@
       </span>
     </div>
     <div *ngIf="isBiasExpanded">
-      <div *ngFor="let biasChannel of biasChannels; let i = index">
+      <div *ngFor="let biasChannel of biasChannels; let i = index; trackBy: trackBiasChannel">
         <app-bias
           (emitBiasChannelData)="updateBiasChannelsConfig($event)"
           (emitBiasExpanderState)="
@@ -184,7 +184,7 @@
       </span>
     </div>
     <div *ngIf="isStepExpanded">
-      <div *ngFor="let stepChannel of stepChannels; let i = index">
+      <div *ngFor="let stepChannel of stepChannels; let i = index; trackBy: trackStepChannel">
         <div>
           <app-step
             (emitStepData)="updateStepChannelsConfig($event)"
@@ -337,7 +337,7 @@
           </div>
         </div>
       </div>
-      <div *ngFor="let sweepChannel of sweepChannels; let i = index">
+      <div *ngFor="let sweepChannel of sweepChannels; let i = index; trackBy: trackSweepChannel">
         <div *ngIf="isSweepExpanded">
           <app-sweep
             (emitSweepData)="updateSweepChannelsConfig($event)"

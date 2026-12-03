@@ -116,6 +116,7 @@ export class InputPlainComponent implements ControlValueAccessor, OnInit {
     if (event.key === 'Enter') {
       this.onInputChange(event);
     } else if (event.key === 'Tab') {
+      this.onInputChange(event);
       setTimeout(() => {
         const activeElement = document.activeElement;
         if (activeElement instanceof HTMLInputElement) {

@@ -8,7 +8,7 @@
 --          accidental overwrites.
 --==========================================================================
 function Sweep()
-    local nodes = tsplink.initialize(2)
+    local nodes = tsplink.initialize()
     print("Initialized nodes: ", nodes)
     local numberOfSteps    = 10
     local numberOfSweeps   = 10
@@ -31,6 +31,8 @@ function Sweep()
     local function blend(blenders, events)
         local index, count = 1, 0
         local blender = blenders[index]
+        blender.reset()
+        blender.orenable = false -- use "AND" mode: requires all stimuli events
         for _, event in ipairs(events) do
             if count == 4 then
                 local previous = blender.EVENT_ID

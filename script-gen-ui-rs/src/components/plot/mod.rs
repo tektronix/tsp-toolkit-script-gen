@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use dioxus::prelude::*;
 
+use crate::components::channel_card::card_background;
 use crate::components::main_sweep::{Active, ChannelKind};
 use crate::model::SweepConfig;
 use data::{bias_trace, compute_x_axis, step_trace, sweep_trace, Trace, XAxis};
@@ -118,15 +119,7 @@ fn PlotCard(
     } else {
         "1px solid var(--vscode-editorWidget-border)".to_string()
     };
-    // The Angular plots use `--vscode-activityErrorBadge-foreground` here, but
-    // several bundled themes (e.g. 2026 Dark) define it as pure white, which
-    // washes out the selected plot. Use a selection colour that every theme
-    // keeps readable against the editor background instead.
-    let background = if is_active {
-        "var(--vscode-editor-inactiveSelectionBackground)"
-    } else {
-        "var(--vscode-editor-background)"
-    };
+    let background = card_background(is_active);
     let info_bg = if is_active {
         color.clone()
     } else {

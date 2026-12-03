@@ -19,13 +19,31 @@ pub fn device_options(
     channel_device_options(attrs, devices)
 }
 
+/// Background shared by a channel's form card and its plot card.
+///
+/// v0.1.6 highlighted the active card with
+/// `--vscode-activityErrorBadge-foreground`, which some themes define as pure
+/// white; release/v0.1.7 (#159) swapped that for `--vscode-editor-background`,
+/// which is also what the inactive cards show through, so the highlight
+/// vanished. The list hover colour is defined by every theme and always reads
+/// as a subtle lift over the editor background.
+#[must_use]
+pub fn card_background(is_active: bool) -> &'static str {
+    if is_active {
+        "var(--vscode-list-hoverBackground)"
+    } else {
+        "var(--vscode-editor-background)"
+    }
+}
+
 /// Inline style for a card and its header, mirroring the Angular bindings.
 #[must_use]
 pub fn card_style(is_active: bool, color: &str) -> String {
+    let background = card_background(is_active);
     if is_active {
-        format!("border: 1px solid {color}; background-color: var(--vscode-editor-background);")
+        format!("border: 1px solid {color}; background-color: {background};")
     } else {
-        String::new()
+        format!("background-color: {background};")
     }
 }
 

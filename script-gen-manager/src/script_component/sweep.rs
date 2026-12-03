@@ -58,19 +58,29 @@ struct SweepContext {
     /// The total number of points, used by the bias channels.
     total_count: String,
 
-    /// The nodes used by the channels (e.g., localnode, node[2])
-    nodes: Vec<String>,
+    /// The number of nodes passed to `tsplink.initialize()`. Only present if a channel is on a
+    /// remote node.
+    tsplink_node_count: Option<usize>,
+    /// The nodes used by the channels, starting with the node of the leader.
+    nodes: Vec<NodeContext>,
 
-    /// The bias, step and sweep channels, in that order.
+    /// The bias, step and sweep channels, in that order. The first channel is the leader.
     channels: Vec<ChannelContext>,
 
-    /// The source/measure events of the first channel of each role, which the other roles wait on.
-    bias_source: Option<String>,
-    bias_measure: Option<String>,
-    step_source: Option<String>,
-    step_measure: Option<String>,
-    sweep_source: Option<String>,
-    sweep_measure: Option<String>,
+    /// Events stored in the script's `sync` table (e.g., `sync.meas_start`).
+    sync_events: Vec<SyncEventContext>,
+    /// TSP-Link trigger lines driven directly by a single event.
+    drivers: Vec<DriverContext>,
+    /// Events that combine several events with trigger blenders.
+    blenders: Vec<BlenderContext>,
+
+    /// Whether there are bias channels (without them there is no bias phase).
+    has_bias: bool,
+    /// Whether the leader has other channels to wait for in each phase.
+    wait_bias_done: bool,
+    wait_step_done: bool,
+    wait_sweep_done: bool,
+    wait_meas_done: bool,
 
     /// The header line of the results table.
     results_header: String,
@@ -87,6 +97,51 @@ struct ResultContext {
     buffer: &'static str,
 }
 
+/// A node used by the channels and the modes of the TSP-Link trigger lines it uses.
+#[derive(Debug, Serialize)]
+struct NodeContext {
+    /// e.g., localnode, node[2]
+    name: String,
+    lines: Vec<LineModeContext>,
+}
+
+/// The mode of a TSP-Link trigger line of a node.
+#[derive(Debug, Serialize)]
+struct LineModeContext {
+    /// The script constant holding the line number (e.g., `ALL_STEP_DONE`)
+    line: &'static str,
+    /// e.g., `MODE_SYNCHRONOUS_MASTER`
+    mode: &'static str,
+}
+
+/// An entry of the script's `sync` table.
+#[derive(Debug, Serialize)]
+struct SyncEventContext {
+    name: String,
+    expr: String,
+}
+
+/// A TSP-Link trigger line driven by a single event.
+#[derive(Debug, Serialize)]
+struct DriverContext {
+    node: String,
+    line: &'static str,
+    stimulus: String,
+}
+
+/// An entry of the script's `sync` table that is the AND of several events.
+#[derive(Debug, Serialize)]
+struct BlenderContext {
+    name: String,
+    /// The node whose blenders are used.
+    node: String,
+    /// The numbers of the blenders of `node` used to combine the events (chained in order).
+    pool: Vec<usize>,
+    stimuli: Vec<String>,
+    /// The TSP-Link trigger line driven by the result, if any.
+    line: Option<&'static str>,
+}
+
 /// The values referenced by the Sweep template for a single bias, step or sweep channel.
 #[derive(Debug, Serialize)]
 struct ChannelContext {
@@ -94,10 +149,16 @@ struct ChannelContext {
     role: &'static str,
     /// The 1-based index of the channel within its role.
     role_index: usize,
+    #[serde(skip)]
+    kind: Role,
     /// The name of the channel in the script (e.g., bias1, step1, sweep1)
     name: String,
     /// e.g., localnode, node[2]
     node: String,
+    /// 0 for localnode, otherwise the TSP-Link node number.
+    node_idx: usize,
+    /// Whether this channel coordinates all of the other channels.
+    is_leader: bool,
     /// "Bias", "Step" or "Sweep"
     role_title: &'static str,
     slot_idx: usize,
@@ -110,12 +171,22 @@ struct ChannelContext {
     model: String,
     is_smu: bool,
 
-    /// The names of the script variables holding this channel's notify events.
-    source_event: String,
-    measure_event: String,
+    /// The number of notify events of the channel's slot.
+    #[serde(skip)]
+    available_events: usize,
     /// The numbers of this channel's notify events (`EVENT_NOTIFY<n>` of its slot), if available.
+    /// The measure event is absent if the channel uses its source event for both.
     source_event_id: Option<usize>,
     measure_event_id: Option<usize>,
+
+    /// The events that start the source and measure actions of the channel (not set for the
+    /// leader).
+    src_start: Option<String>,
+    meas_start: Option<String>,
+    /// Whether a non-bias channel on a remote node must report that it is ready during the bias
+    /// phase, and the event that starts the bias phase on its node.
+    notify_bias_done: bool,
+    bias_start: Option<String>,
 
     sense: Option<String>,
 
@@ -139,13 +210,6 @@ struct ChannelContext {
     measure_unit: Option<&'static str>,
     measure_autorange: bool,
     measure_range: Option<String>,
-
-    /// Waits for the other channels of the same role to finish sourcing (first channel only).
-    source_waits: Vec<WaitContext>,
-    /// Waits for the other channels of the same role to finish measuring (first channel only).
-    measure_waits: Vec<WaitContext>,
-    /// Waits for the channels of the other roles to finish measuring.
-    dependency_waits: Vec<WaitContext>,
 }
 
 /// A linear or log source sweep.
@@ -158,17 +222,8 @@ struct SweepValuesContext {
     count: String,
 }
 
-/// A trigger-model wait block for one or more events.
-#[derive(Debug, Serialize)]
-struct WaitContext {
-    /// The name of the block, without the channel's block-name prefix.
-    block: String,
-    first: String,
-    rest: Vec<String>,
-}
-
 /// The role a channel plays in the sweep.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
     Bias,
     Step,
@@ -190,6 +245,102 @@ impl Role {
             Self::Step => "Step",
             Self::Sweep => "Sweep",
         }
+    }
+
+    /// The TSP-Link trigger line that starts this role's source action on remote nodes and
+    /// reports that it is done.
+    const fn line(self) -> &'static str {
+        match self {
+            Self::Bias => LINE_BIAS_MEAS,
+            Self::Step => LINE_STEP,
+            Self::Sweep => LINE_SWEEP,
+        }
+    }
+}
+
+/// The script constants holding the TSP-Link trigger lines used for synchronization.
+const LINE_BIAS_MEAS: &str = "ALL_BIAS_MEAS_DONE";
+const LINE_STEP: &str = "ALL_STEP_DONE";
+const LINE_SWEEP: &str = "ALL_SWEEP_DONE";
+const LINES: [&str; 3] = [LINE_BIAS_MEAS, LINE_STEP, LINE_SWEEP];
+
+const MODE_MASTER: &str = "MODE_SYNCHRONOUS_MASTER";
+const MODE_ACCEPTOR: &str = "MODE_SYNCHRONOUS_ACCEPTOR";
+
+/// The number of stimulus inputs of a trigger blender.
+const BLENDER_INPUTS: usize = 4;
+/// The number of trigger blenders of a node.
+///
+/// ASSUMPTION: The MP5103 documentation available to this project does not state the number of
+/// trigger blenders, so this matches the 2600B series (`trigger.blender[1]` to `[6]`).
+const MAX_BLENDERS: usize = 6;
+
+/// The synchronization values of the template computed by
+/// [`SweepModel::define_synchronization`].
+#[derive(Default)]
+struct Synchronization {
+    tsplink_node_count: Option<usize>,
+    nodes: Vec<NodeContext>,
+    sync_events: Vec<SyncEventContext>,
+    drivers: Vec<DriverContext>,
+    blenders: Vec<BlenderContext>,
+    has_bias: bool,
+    wait_bias_done: bool,
+    wait_step_done: bool,
+    wait_sweep_done: bool,
+    wait_meas_done: bool,
+    /// The number of trigger blenders assigned on each node.
+    used_blenders: HashMap<String, usize>,
+}
+
+impl Synchronization {
+    fn add_event(&mut self, name: &str, expr: String) {
+        self.sync_events.push(SyncEventContext {
+            name: name.to_string(),
+            expr,
+        });
+    }
+
+    /// Combines `stimuli` into a single event: `sync.<name>` if `line` is `None`, otherwise the
+    /// given TSP-Link trigger line of `node`. Trigger blenders of `node` are assigned if there is
+    /// more than one stimulus.
+    ///
+    /// Returns `false` if there are no stimuli, in which case there is nothing to wait for.
+    fn combine(
+        &mut self,
+        name: &str,
+        node: &str,
+        stimuli: Vec<String>,
+        line: Option<&'static str>,
+        errors: &mut Vec<String>,
+    ) -> bool {
+        match (stimuli.len(), line) {
+            (0, _) => return false,
+            (1, None) => self.add_event(name, stimuli.concat()),
+            (1, Some(line)) => self.drivers.push(DriverContext {
+                node: node.to_string(),
+                line,
+                stimulus: stimuli.concat(),
+            }),
+            (count, _) => {
+                let used = self.used_blenders.entry(node.to_string()).or_default();
+                let first = *used + 1;
+                *used += SweepModel::blenders_needed(count);
+                if *used > MAX_BLENDERS && first <= MAX_BLENDERS {
+                    errors.push(format!(
+                        "Unable to synchronize the channels: {node} does not have enough trigger blenders ({MAX_BLENDERS} available)."
+                    ));
+                }
+                self.blenders.push(BlenderContext {
+                    name: name.to_string(),
+                    node: node.to_string(),
+                    pool: (first..=*used).collect(),
+                    stimuli,
+                    line,
+                });
+            }
+        }
+        true
     }
 }
 
@@ -264,8 +415,6 @@ impl SweepModel {
     const SMU_EVENTS: usize = 8;
     /// The number of trigger-model notify events available in a slot containing a PSU.
     const PSU_EVENTS: usize = 16;
-    /// The maximum number of events a single trigger-model wait block can wait on.
-    const MAX_WAIT_EVENTS: usize = 3;
 
     pub fn new(template: FunctionTemplate) -> Self {
         Self {
@@ -280,7 +429,6 @@ impl SweepModel {
         let sweep_global = &sweep_config.sweep_global_parameters;
 
         let mut errors = Vec::new();
-        let mut events = EventAllocator::default();
 
         // Channels are defined in the order biases, steps, sweeps so that notify events are
         // assigned in that order.
@@ -290,7 +438,6 @@ impl SweepModel {
                 Role::Bias,
                 index,
                 &bias_channel.common_chan_attributes,
-                &mut events,
                 &mut errors,
             );
             channel.level = Some(self.format(bias_channel.bias.value));
@@ -306,13 +453,8 @@ impl SweepModel {
                 points: step_global.step_points.value as usize,
                 points_name: "numberOfSteps",
             };
-            let (channel, count) = self.define_start_stop_channel(
-                Role::Step,
-                index,
-                &values,
-                &mut events,
-                &mut errors,
-            );
+            let (channel, count) =
+                self.define_start_stop_channel(Role::Step, index, &values, &mut errors);
             step_count.get_or_insert(count);
             steps.push(channel);
         }
@@ -326,51 +468,10 @@ impl SweepModel {
                 points: sweep_global.sweep_points.value as usize,
                 points_name: "numberOfSweeps",
             };
-            let (channel, count) = self.define_start_stop_channel(
-                Role::Sweep,
-                index,
-                &values,
-                &mut events,
-                &mut errors,
-            );
+            let (channel, count) =
+                self.define_start_stop_channel(Role::Sweep, index, &values, &mut errors);
             sweep_count.get_or_insert(count);
             sweeps.push(channel);
-        }
-
-        let first_events = |channels: &[ChannelContext]| {
-            channels.first().map_or((None, None), |c| {
-                (Some(c.source_event.clone()), Some(c.measure_event.clone()))
-            })
-        };
-        let (bias_source, bias_measure) = first_events(&biases);
-        let (step_source, step_measure) = first_events(&steps);
-        let (sweep_source, sweep_measure) = first_events(&sweeps);
-
-        Self::define_role_waits(&mut biases, "_waitall_bias_", "_waitall_bias_meas_");
-        Self::define_role_waits(&mut steps, "_step_waitall_", "_step_other_measure_waitall_");
-        Self::define_role_waits(
-            &mut sweeps,
-            "_sweep_waitall_",
-            "_sweep_other_measure_waitall_",
-        );
-
-        // Steps and sweeps wait for the measurements of the other roles before looping.
-        let step_dependencies: Vec<String> = [&sweep_measure, &bias_measure]
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect();
-        for step in &mut steps {
-            step.dependency_waits =
-                Self::wait_blocks("_step_wait_sweep_bias_meas", &step_dependencies);
-        }
-        let sweep_dependencies: Vec<String> = [&step_measure, &bias_measure]
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect();
-        for sweep in &mut sweeps {
-            sweep.dependency_waits = Self::wait_blocks("_sweep_meas done", &sweep_dependencies);
         }
 
         let total_count = match (&step_count, &sweep_count) {
@@ -394,24 +495,20 @@ impl SweepModel {
         let mut channels: Vec<ChannelContext> =
             biases.into_iter().chain(steps).chain(sweeps).collect();
 
-        let mut nodes: Vec<String> = Vec::new();
+        let sync = Self::define_synchronization(&mut channels, &mut errors);
+
         let mut slots: Vec<(String, usize)> = Vec::new();
         let mut results_header = String::from("Reading Number");
         let mut results = Vec::new();
         for channel in &mut channels {
-            if !nodes.contains(&channel.node) {
-                nodes.push(channel.node.clone());
-            }
             let slot = (channel.node.clone(), channel.slot_idx);
             if !slots.contains(&slot) {
                 slots.push(slot);
                 channel.first_in_slot = true;
             }
             for &(heading, buffer) in Self::measure_buffers(channel.measure_func) {
-                results_header.push_str(&format!(
-                    ",{}[{}].{heading}",
-                    channel.role, channel.role_index
-                ));
+                let column = format!("{}[{}]", channel.role, channel.role_index);
+                results_header.push_str(&format!(",{column}.timestamps,{column}.{heading}"));
                 results.push(ResultContext {
                     channel: channel.name.clone(),
                     buffer,
@@ -440,15 +537,19 @@ impl SweepModel {
             sweep_count,
             total_count,
 
-            nodes,
+            tsplink_node_count: sync.tsplink_node_count,
+            nodes: sync.nodes,
             channels,
 
-            bias_source,
-            bias_measure,
-            step_source,
-            step_measure,
-            sweep_source,
-            sweep_measure,
+            sync_events: sync.sync_events,
+            drivers: sync.drivers,
+            blenders: sync.blenders,
+
+            has_bias: sync.has_bias,
+            wait_bias_done: sync.wait_bias_done,
+            wait_step_done: sync.wait_step_done,
+            wait_sweep_done: sync.wait_sweep_done,
+            wait_meas_done: sync.wait_meas_done,
 
             results_header,
             results,
@@ -461,7 +562,6 @@ impl SweepModel {
         role: Role,
         index: usize,
         attributes: &CommonChanAttributes,
-        events: &mut EventAllocator,
         errors: &mut Vec<String>,
     ) -> ChannelContext {
         let name = format!("{}{index}", role.name());
@@ -484,7 +584,6 @@ impl SweepModel {
             }
             format!("node[{node_idx}]")
         };
-        let slot = format!("{node}.slot[{slot_idx}]");
 
         let model = device.get_model();
         let is_smu = if model.contains("MPSU") {
@@ -495,22 +594,6 @@ impl SweepModel {
             }
             true
         };
-
-        let available_events = if is_smu {
-            Self::SMU_EVENTS
-        } else {
-            Self::PSU_EVENTS
-        };
-        let mut next_event = || {
-            events.next(&slot, available_events).or_else(|| {
-                errors.push(format!(
-                    "Unable to assign event IDs to {name}: all event IDs for {slot} have been consumed."
-                ));
-                None
-            })
-        };
-        let source_event_id = next_event();
-        let measure_event_id = next_event();
 
         //sense mode exists only for SMU
         let sense = attributes
@@ -548,16 +631,27 @@ impl SweepModel {
         };
 
         ChannelContext {
-            source_event: format!("{name}_source_event"),
-            measure_event: format!("{name}_measure_event"),
-            source_event_id,
-            measure_event_id,
+            available_events: if is_smu {
+                Self::SMU_EVENTS
+            } else {
+                Self::PSU_EVENTS
+            },
+            // Assigned by `define_synchronization`.
+            source_event_id: None,
+            measure_event_id: None,
+            src_start: None,
+            meas_start: None,
+            notify_bias_done: false,
+            bias_start: None,
+            is_leader: false,
 
             role: role.name(),
+            kind: role,
             role_index: index,
             role_title: role.title(),
             name,
             node,
+            node_idx,
             slot_idx,
             channel_idx,
             channel_type: if is_smu { "smu" } else { "psu" },
@@ -594,10 +688,6 @@ impl SweepModel {
             measure_unit,
             measure_autorange,
             measure_range,
-
-            source_waits: Vec::new(),
-            measure_waits: Vec::new(),
-            dependency_waits: Vec::new(),
         }
     }
 
@@ -609,12 +699,10 @@ impl SweepModel {
         role: Role,
         index: usize,
         values: &StartStopValues,
-        events: &mut EventAllocator,
         errors: &mut Vec<String>,
     ) -> (ChannelContext, String) {
         let channel = values.channel;
-        let mut context =
-            self.define_channel(role, index, &channel.common_chan_attributes, events, errors);
+        let mut context = self.define_channel(role, index, &channel.common_chan_attributes, errors);
 
         let count = if values.is_list {
             let list: Vec<String> = channel
@@ -649,29 +737,206 @@ impl SweepModel {
         (context, count)
     }
 
-    /// Makes the first channel of a role wait for all of the other channels of that role to
-    /// finish sourcing and measuring.
-    fn define_role_waits(channels: &mut [ChannelContext], source_block: &str, measure_block: &str) {
-        let Some((first, others)) = channels.split_first_mut() else {
-            return;
+    /// Resolves how the channels are synchronized: the leader, the notify events of each
+    /// channel, the events that start each channel's actions, the TSP-Link trigger lines and the
+    /// trigger blenders.
+    ///
+    /// `channels` must be in the order biases, steps, sweeps. The first channel is the leader,
+    /// which tells each phase (bias, step, sweep, measure) when to start and waits for the other
+    /// channels of the phase to be done:
+    /// * Channels on the leader's node wait directly on the leader's events and the leader waits
+    ///   on theirs.
+    /// * The leader's node drives the TSP-Link trigger lines (as the synchronous master) to start
+    ///   the phases on the other nodes. Each other node (as a synchronous acceptor) holds a line
+    ///   until all of its channels have notified that they are done with the phase:
+    ///   `ALL_BIAS_MEAS_DONE` for the bias and measure phases, `ALL_STEP_DONE` and
+    ///   `ALL_SWEEP_DONE` for the step and sweep phases.
+    fn define_synchronization(
+        channels: &mut [ChannelContext],
+        errors: &mut Vec<String>,
+    ) -> Synchronization {
+        let mut sync = Synchronization::default();
+        let has_role = |role| channels.iter().any(|c| c.kind == role);
+        let has_step = has_role(Role::Step);
+        let has_sweep = has_role(Role::Sweep);
+        sync.has_bias = has_role(Role::Bias);
+
+        let Some(leader) = channels.first_mut() else {
+            return sync;
         };
-        let source_events: Vec<String> = others.iter().map(|c| c.source_event.clone()).collect();
-        let measure_events: Vec<String> = others.iter().map(|c| c.measure_event.clone()).collect();
-        first.source_waits = Self::wait_blocks(source_block, &source_events);
-        first.measure_waits = Self::wait_blocks(measure_block, &measure_events);
+        leader.is_leader = true;
+        let leader_name = leader.name.clone();
+        let leader_node = leader.node.clone();
+
+        // Assign the notify events of each channel. The leader uses its source event to start the
+        // bias and measure phases, its measure event to start the step phase and a third event to
+        // start the sweep phase. Bias channels on other nodes report both their bias and measure
+        // completion on the same TSP-Link line, so they need only one event.
+        let mut events = EventAllocator::default();
+        let mut sweep_start_id = None;
+        for (index, channel) in channels.iter_mut().enumerate() {
+            let slot = format!("{}.slot[{}]", channel.node, channel.slot_idx);
+            let (name, available) = (channel.name.clone(), channel.available_events);
+            let mut next = || {
+                events.next(&slot, available).or_else(|| {
+                    errors.push(format!(
+                        "Unable to assign event IDs to {name}: all event IDs for {slot} have been consumed."
+                    ));
+                    None
+                })
+            };
+            let is_remote = channel.node != leader_node;
+            let needs_measure_event = if index == 0 {
+                has_step
+            } else {
+                !(is_remote && channel.kind == Role::Bias)
+            };
+            channel.source_event_id = next();
+            if needs_measure_event {
+                channel.measure_event_id = next();
+            }
+            if index == 0 && has_sweep {
+                sweep_start_id = next();
+            }
+        }
+
+        // The events the leader uses to start each phase.
+        let leader_src_event = format!("{leader_name}.src_event");
+        if sync.has_bias {
+            sync.add_event("bias_start", leader_src_event.clone());
+        }
+        if has_step {
+            sync.add_event("step_start", format!("{leader_name}.meas_event"));
+        }
+        if has_sweep {
+            sync.add_event(
+                "sweep_start",
+                sweep_start_id.map_or_else(
+                    || String::from("nil"),
+                    |id| format!("{leader_name}.tm.EVENT_NOTIFY{id}"),
+                ),
+            );
+        }
+        sync.add_event("meas_start", leader_src_event);
+        let start_events = ["sync.meas_start", "sync.step_start", "sync.sweep_start"];
+
+        // The events that the other channels on the leader's node notify when they are done with
+        // each phase, indexed by line (bias, step, sweep), and when they are done measuring.
+        let mut local_done: [Vec<String>; 3] = Default::default();
+        let mut local_meas_done = Vec::new();
+        // The events that the channels on each other node notify on each line, in order of the
+        // node's first use.
+        let mut remote: Vec<(String, [Vec<String>; 3])> = Vec::new();
+        for channel in channels.iter_mut().skip(1) {
+            let src_event = format!("{}.src_event", channel.name);
+            let meas_event = format!("{}.meas_event", channel.name);
+            let line_index = LINES
+                .iter()
+                .position(|line| *line == channel.kind.line())
+                .unwrap_or_default();
+            if channel.node == leader_node {
+                channel.src_start = Some(format!("sync.{}_start", channel.role));
+                channel.meas_start = Some(String::from("sync.meas_start"));
+                local_done[line_index].push(src_event);
+                local_meas_done.push(meas_event);
+            } else {
+                let node = channel.node.clone();
+                let line_event = |line: &str| format!("{node}.tsplink.trigger[{line}].EVENT_ID");
+                channel.src_start = Some(line_event(channel.kind.line()));
+                channel.meas_start = Some(line_event(LINE_BIAS_MEAS));
+                // The bias and measure phases share a line, so every channel on the node must
+                // report that it is done with the bias phase.
+                channel.notify_bias_done = sync.has_bias && channel.kind != Role::Bias;
+                if channel.notify_bias_done {
+                    channel.bias_start = Some(line_event(LINE_BIAS_MEAS));
+                }
+
+                let index = remote
+                    .iter()
+                    .position(|(n, _)| *n == node)
+                    .unwrap_or_else(|| {
+                        remote.push((node, Default::default()));
+                        remote.len() - 1
+                    });
+                let lines = &mut remote[index].1;
+                lines[0].push(meas_event);
+                if channel.kind != Role::Bias {
+                    lines[line_index].push(src_event);
+                }
+            }
+        }
+
+        // The leader's node drives the lines that the other nodes use.
+        let line_used: Vec<bool> = (0..LINES.len())
+            .map(|i| remote.iter().any(|(_, lines)| !lines[i].is_empty()))
+            .collect();
+        let mut leader_lines = Vec::new();
+        for (i, line) in LINES.into_iter().enumerate().filter(|(i, _)| line_used[*i]) {
+            leader_lines.push(LineModeContext {
+                line,
+                mode: MODE_MASTER,
+            });
+            sync.drivers.push(DriverContext {
+                node: leader_node.clone(),
+                line,
+                stimulus: start_events[i].to_string(),
+            });
+        }
+        sync.nodes.push(NodeContext {
+            name: leader_node.clone(),
+            lines: leader_lines,
+        });
+
+        // The leader waits for the other channels of its node and for the lines of the other nodes.
+        let leader_line_event = |i: usize| {
+            line_used[i].then(|| format!("{leader_node}.tsplink.trigger[{}].EVENT_ID", LINES[i]))
+        };
+        let [bias_done, step_done, sweep_done] = local_done;
+        let mut wait = |sync: &mut Synchronization, name: &str, i: usize, local: Vec<String>| {
+            let stimuli = leader_line_event(i).into_iter().chain(local).collect();
+            sync.combine(name, &leader_node, stimuli, None, errors)
+        };
+        sync.wait_bias_done = sync.has_bias && wait(&mut sync, "bias_done", 0, bias_done);
+        sync.wait_step_done = wait(&mut sync, "step_done", 1, step_done);
+        sync.wait_sweep_done = wait(&mut sync, "sweep_done", 2, sweep_done);
+        sync.wait_meas_done = wait(&mut sync, "meas_done", 0, local_meas_done);
+
+        // The other nodes report on the lines when all of their channels are done.
+        for (node, lines) in remote {
+            let mut modes = Vec::new();
+            for (line, stimuli) in LINES.into_iter().zip(lines) {
+                if stimuli.is_empty() {
+                    continue;
+                }
+                modes.push(LineModeContext {
+                    line,
+                    mode: MODE_ACCEPTOR,
+                });
+                let name = format!("{}_{}", node.replace(['[', ']'], ""), line.to_lowercase());
+                sync.combine(&name, &node, stimuli, Some(line), errors);
+            }
+            sync.nodes.push(NodeContext {
+                name: node,
+                lines: modes,
+            });
+        }
+
+        if sync.nodes.iter().any(|node| node.name != "localnode") {
+            let has_localnode = sync.nodes.iter().any(|node| node.name == "localnode");
+            sync.tsplink_node_count = Some(sync.nodes.len() + usize::from(!has_localnode));
+        }
+
+        sync
     }
 
-    /// Splits waiting on all of `events` into as many wait blocks as needed. The blocks are named
-    /// `block` followed by their 1-based index.
-    fn wait_blocks(block: &str, events: &[String]) -> Vec<WaitContext> {
-        (1..)
-            .zip(events.chunks(Self::MAX_WAIT_EVENTS))
-            .map(|(index, chunk)| WaitContext {
-                block: format!("{block}{index}"),
-                first: chunk[0].clone(),
-                rest: chunk[1..].to_vec(),
-            })
-            .collect()
+    /// The number of trigger blenders needed to combine `events` events. Each blender combines
+    /// up to 4 events, and each additional blender uses one of its inputs for the previous one.
+    const fn blenders_needed(events: usize) -> usize {
+        if events <= BLENDER_INPUTS {
+            1
+        } else {
+            1 + (events - BLENDER_INPUTS).div_ceil(BLENDER_INPUTS - 1)
+        }
     }
 
     /// The results-table headings and buffer names for the given measure function.
@@ -793,30 +1058,267 @@ impl SweepModel {
 
 #[cfg(test)]
 mod tests {
-    use super::{EventAllocator, SweepModel};
+    use super::{ChannelContext, EventAllocator, Role, SweepModel, Synchronization};
+
+    /// A channel with only the values used by `define_synchronization` set.
+    fn channel(role: Role, role_index: usize, node: &str, slot_idx: usize) -> ChannelContext {
+        ChannelContext {
+            role: role.name(),
+            kind: role,
+            role_index,
+            name: format!("{}{role_index}", role.name()),
+            node: node.to_string(),
+            node_idx: 0,
+            is_leader: false,
+            role_title: role.title(),
+            slot_idx,
+            channel_idx: 1,
+            channel_type: "smu",
+            first_in_slot: false,
+            model: String::from("MSMU60-2"),
+            is_smu: true,
+            available_events: SweepModel::SMU_EVENTS,
+            source_event_id: None,
+            measure_event_id: None,
+            src_start: None,
+            meas_start: None,
+            notify_bias_done: false,
+            bias_start: None,
+            sense: None,
+            source_func: None,
+            source_unit: None,
+            source_autorange: false,
+            source_range: None,
+            limiti: None,
+            limitv: None,
+            level: None,
+            list: None,
+            sweep: None,
+            measure_func: "v",
+            measure_unit: None,
+            measure_autorange: false,
+            measure_range: None,
+        }
+    }
 
     #[test]
-    fn wait_blocks_split_events() {
-        let events: Vec<String> = (1..=5).map(|i| format!("e{i}")).collect();
-        let blocks = SweepModel::wait_blocks("wait_", &events);
-        let blocks: Vec<(&str, &str, Vec<&str>)> = blocks
+    fn blenders_needed_for_chained_events() {
+        assert_eq!(SweepModel::blenders_needed(1), 1);
+        assert_eq!(SweepModel::blenders_needed(4), 1);
+        assert_eq!(SweepModel::blenders_needed(5), 2);
+        assert_eq!(SweepModel::blenders_needed(7), 2);
+        assert_eq!(SweepModel::blenders_needed(8), 3);
+    }
+
+    #[test]
+    fn combine_uses_drivers_events_and_blenders() {
+        let mut sync = Synchronization::default();
+        let mut errors = Vec::new();
+        let events = |n: usize| (1..=n).map(|i| format!("e{i}")).collect::<Vec<_>>();
+
+        assert!(!sync.combine("none", "localnode", Vec::new(), None, &mut errors));
+        assert!(sync.combine("one", "localnode", events(1), None, &mut errors));
+        assert!(sync.combine(
+            "line",
+            "node[2]",
+            events(1),
+            Some("ALL_STEP_DONE"),
+            &mut errors
+        ));
+        assert!(sync.combine("many", "localnode", events(5), None, &mut errors));
+        assert!(sync.combine("more", "localnode", events(2), None, &mut errors));
+
+        assert_eq!(sync.sync_events.len(), 1);
+        assert_eq!(sync.sync_events[0].expr, "e1");
+        assert_eq!(sync.drivers.len(), 1);
+        assert_eq!(sync.drivers[0].node, "node[2]");
+        let pools: Vec<&[usize]> = sync.blenders.iter().map(|b| b.pool.as_slice()).collect();
+        assert_eq!(pools, [&[1, 2][..], &[3][..]]);
+        assert!(errors.is_empty());
+
+        assert!(sync.combine("too_many", "localnode", events(12), None, &mut errors));
+        assert_eq!(errors.len(), 1);
+    }
+
+    /// The layout of the multi-node example this template is based on.
+    #[test]
+    fn synchronization_of_multiple_nodes() {
+        let mut channels = vec![
+            channel(Role::Bias, 1, "localnode", 1),
+            channel(Role::Bias, 2, "node[2]", 1),
+            channel(Role::Bias, 3, "node[2]", 1),
+            channel(Role::Step, 1, "localnode", 1),
+            channel(Role::Sweep, 1, "localnode", 2),
+            channel(Role::Sweep, 2, "localnode", 2),
+            channel(Role::Sweep, 3, "node[2]", 2),
+        ];
+        let mut errors = Vec::new();
+        let sync = SweepModel::define_synchronization(&mut channels, &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+
+        let ids: Vec<(Option<usize>, Option<usize>)> = channels
+            .iter()
+            .map(|c| (c.source_event_id, c.measure_event_id))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                (Some(1), Some(2)), // leader; 3 starts the sweep phase
+                (Some(1), None),
+                (Some(2), None),
+                (Some(4), Some(5)),
+                (Some(1), Some(2)),
+                (Some(3), Some(4)),
+                (Some(1), Some(2)),
+            ]
+        );
+        assert!(channels[0].is_leader);
+        assert!(channels[1..].iter().all(|c| !c.is_leader));
+
+        let events: Vec<(&str, &str)> = sync
+            .sync_events
+            .iter()
+            .map(|e| (e.name.as_str(), e.expr.as_str()))
+            .collect();
+        assert_eq!(
+            events,
+            [
+                ("bias_start", "bias1.src_event"),
+                ("step_start", "bias1.meas_event"),
+                ("sweep_start", "bias1.tm.EVENT_NOTIFY3"),
+                ("meas_start", "bias1.src_event"),
+                (
+                    "bias_done",
+                    "localnode.tsplink.trigger[ALL_BIAS_MEAS_DONE].EVENT_ID"
+                ),
+                ("step_done", "step1.src_event"),
+            ]
+        );
+
+        assert_eq!(channels[3].src_start.as_deref(), Some("sync.step_start"));
+        assert_eq!(channels[4].meas_start.as_deref(), Some("sync.meas_start"));
+        let line1 = "node[2].tsplink.trigger[ALL_BIAS_MEAS_DONE].EVENT_ID";
+        assert_eq!(channels[1].src_start.as_deref(), Some(line1));
+        assert!(!channels[1].notify_bias_done);
+        assert_eq!(
+            channels[6].src_start.as_deref(),
+            Some("node[2].tsplink.trigger[ALL_SWEEP_DONE].EVENT_ID")
+        );
+        assert!(channels[6].notify_bias_done);
+        assert_eq!(channels[6].bias_start.as_deref(), Some(line1));
+
+        let blenders: Vec<(&str, &str, &[usize], Vec<&str>, Option<&str>)> = sync
+            .blenders
             .iter()
             .map(|b| {
                 (
-                    b.block.as_str(),
-                    b.first.as_str(),
-                    b.rest.iter().map(String::as_str).collect(),
+                    b.name.as_str(),
+                    b.node.as_str(),
+                    b.pool.as_slice(),
+                    b.stimuli.iter().map(String::as_str).collect(),
+                    b.line,
                 )
             })
             .collect();
         assert_eq!(
-            blocks,
+            blenders,
             [
-                ("wait_1", "e1", vec!["e2", "e3"]),
-                ("wait_2", "e4", vec!["e5"]),
+                (
+                    "sweep_done",
+                    "localnode",
+                    &[1][..],
+                    vec![
+                        "localnode.tsplink.trigger[ALL_SWEEP_DONE].EVENT_ID",
+                        "sweep1.src_event",
+                        "sweep2.src_event",
+                    ],
+                    None,
+                ),
+                (
+                    "meas_done",
+                    "localnode",
+                    &[2][..],
+                    vec![
+                        "localnode.tsplink.trigger[ALL_BIAS_MEAS_DONE].EVENT_ID",
+                        "step1.meas_event",
+                        "sweep1.meas_event",
+                        "sweep2.meas_event",
+                    ],
+                    None,
+                ),
+                (
+                    "node2_all_bias_meas_done",
+                    "node[2]",
+                    &[1][..],
+                    vec!["bias2.meas_event", "bias3.meas_event", "sweep3.meas_event"],
+                    Some("ALL_BIAS_MEAS_DONE"),
+                ),
             ]
         );
-        assert!(SweepModel::wait_blocks("wait_", &[]).is_empty());
+        assert!(sync.wait_bias_done && sync.wait_step_done);
+        assert!(sync.wait_sweep_done && sync.wait_meas_done);
+
+        let drivers: Vec<(&str, &str, &str)> = sync
+            .drivers
+            .iter()
+            .map(|d| (d.node.as_str(), d.line, d.stimulus.as_str()))
+            .collect();
+        assert_eq!(
+            drivers,
+            [
+                ("localnode", "ALL_BIAS_MEAS_DONE", "sync.meas_start"),
+                ("localnode", "ALL_SWEEP_DONE", "sync.sweep_start"),
+                ("node[2]", "ALL_SWEEP_DONE", "sweep3.src_event"),
+            ]
+        );
+
+        let nodes: Vec<(&str, Vec<(&str, &str)>)> = sync
+            .nodes
+            .iter()
+            .map(|n| {
+                (
+                    n.name.as_str(),
+                    n.lines.iter().map(|l| (l.line, l.mode)).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            nodes,
+            [
+                (
+                    "localnode",
+                    vec![
+                        ("ALL_BIAS_MEAS_DONE", "MODE_SYNCHRONOUS_MASTER"),
+                        ("ALL_SWEEP_DONE", "MODE_SYNCHRONOUS_MASTER"),
+                    ]
+                ),
+                (
+                    "node[2]",
+                    vec![
+                        ("ALL_BIAS_MEAS_DONE", "MODE_SYNCHRONOUS_ACCEPTOR"),
+                        ("ALL_SWEEP_DONE", "MODE_SYNCHRONOUS_ACCEPTOR"),
+                    ]
+                ),
+            ]
+        );
+        assert_eq!(sync.tsplink_node_count, Some(2));
+    }
+
+    #[test]
+    fn single_node_needs_no_tsplink() {
+        let mut channels = vec![
+            channel(Role::Step, 1, "localnode", 1),
+            channel(Role::Sweep, 1, "localnode", 1),
+        ];
+        let mut errors = Vec::new();
+        let sync = SweepModel::define_synchronization(&mut channels, &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(sync.tsplink_node_count, None);
+        assert!(sync.drivers.is_empty() && sync.blenders.is_empty());
+        assert!(sync.nodes[0].lines.is_empty());
+        assert!(!sync.has_bias && !sync.wait_bias_done && !sync.wait_step_done);
+        assert!(sync.wait_sweep_done && sync.wait_meas_done);
+        assert_eq!(channels[1].src_start.as_deref(), Some("sync.sweep_start"));
     }
 
     #[test]

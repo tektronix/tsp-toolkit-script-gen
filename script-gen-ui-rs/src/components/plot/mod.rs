@@ -118,8 +118,12 @@ fn PlotCard(
     } else {
         "1px solid var(--vscode-editorWidget-border)".to_string()
     };
+    // The Angular plots use `--vscode-activityErrorBadge-foreground` here, but
+    // several bundled themes (e.g. 2026 Dark) define it as pure white, which
+    // washes out the selected plot. Use a selection colour that every theme
+    // keeps readable against the editor background instead.
     let background = if is_active {
-        "var(--vscode-activityErrorBadge-foreground)"
+        "var(--vscode-editor-inactiveSelectionBackground)"
     } else {
         "var(--vscode-editor-background)"
     };

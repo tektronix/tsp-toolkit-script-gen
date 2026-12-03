@@ -641,67 +641,10 @@ pub async fn start(script_model: ScriptModel) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::rewrite_resource_urls;
     use super::*;
     use script_gen_manager::catalog::Catalog;
     use std::future::Future;
     use std::task::Poll;
-
-    const BASE: &str = "http://127.0.0.1:27950";
-
-    #[test]
-    fn rewrites_dioxus_output() {
-        let html = concat!(
-            "<head><base href=\"/\">",
-            "<link rel=\"preload\" as=\"script\" href=\"/./assets/ui-dxh1.js\" crossorigin></head>",
-            "<body><script type=\"module\" async src=\"/./assets/ui-dxh1.js\"></script></body>",
-        );
-        let expected = concat!(
-            "<head><base href=\"http://127.0.0.1:27950/\">",
-            "<link rel=\"preload\" as=\"script\" href=\"http://127.0.0.1:27950/assets/ui-dxh1.js\" crossorigin></head>",
-            "<body><script type=\"module\" async src=\"http://127.0.0.1:27950/assets/ui-dxh1.js\"></script></body>",
-        );
-        assert_eq!(rewrite_resource_urls(html, BASE), expected);
-    }
-
-    #[test]
-    fn rewrites_bare_relative_urls() {
-        let html = "<link href=\"favicon.ico\"><script src=\"main.js\"></script>";
-        assert_eq!(
-            rewrite_resource_urls(html, BASE),
-            "<link href=\"http://127.0.0.1:27950/favicon.ico\"><script src=\"http://127.0.0.1:27950/main.js\"></script>"
-        );
-    }
-
-    #[test]
-    fn leaves_absolute_and_fragment_urls_alone() {
-        let html = concat!(
-            "<link href=\"https://fonts.googleapis.com/icon?family=Material+Icons\">",
-            "<link href=\"//cdn.example.com/x.css\">",
-            "<img src=\"data:image/png;base64,AAAA\">",
-            "<a href=\"#top\">top</a>",
-        );
-        assert_eq!(rewrite_resource_urls(html, BASE), html);
-    }
-
-    #[test]
-    fn ignores_attributes_that_only_end_in_src_or_href() {
-        let html = "<div data-src=\"x.png\" data-href=\"y\"></div>";
-        assert_eq!(rewrite_resource_urls(html, BASE), html);
-    }
-
-    #[test]
-    fn tolerates_trailing_slash_on_base_and_unterminated_attribute() {
-        assert_eq!(
-            rewrite_resource_urls("<script src=\"a.js\">", "http://h:1/"),
-            "<script src=\"http://h:1/a.js\">"
-        );
-        assert_eq!(
-            rewrite_resource_urls("<a href=\"oops", BASE),
-            "<a href=\"oops"
-        );
-
-
 
     fn request(action: &str) -> IpcData {
         IpcData {

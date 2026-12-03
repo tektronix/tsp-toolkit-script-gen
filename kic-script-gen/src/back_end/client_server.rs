@@ -379,16 +379,85 @@ async fn serve_index_html() -> Result<HttpResponse, Error> {
         actix_web::error::ErrorInternalServerError("Failed to load HTML")
     })?;
 
-    // Rewrite resource URLs
+    // Rewrite resource URLs so they resolve from inside the VS Code webview
     let base_url = "http://127.0.0.1:27950";
-    let modified_html = html_content
-        .replace("src=\"", &format!("src=\"{base_url}/"))
-        .replace("href=\"", &format!("href=\"{base_url}/"));
+    let modified_html = rewrite_resource_urls(&html_content, base_url);
 
     // Return the modified HTML
     Ok(HttpResponse::Ok()
         .content_type("text/html; charset=utf-8")
         .body(modified_html))
+}
+
+/// Attributes whose values are resource URLs that need to be made absolute.
+const URL_ATTRIBUTES: [&str; 2] = ["src=\"", "href=\""];
+
+/// Finds the first `src="`/`href="` attribute at or after `from` and returns
+/// its byte offset and length. Attributes that merely end in one of these
+/// names (e.g. `data-src="`) are skipped.
+fn find_url_attribute(html: &str, from: usize) -> Option<(usize, usize)> {
+    URL_ATTRIBUTES
+        .iter()
+        .filter_map(|attr| {
+            let mut search = from;
+            while let Some(offset) = html[search..].find(attr) {
+                let idx = search + offset;
+                if html[..idx].ends_with(char::is_whitespace) {
+                    return Some((idx, attr.len()));
+                }
+                search = idx + attr.len();
+            }
+            None
+        })
+        .min_by_key(|(idx, _)| *idx)
+}
+
+/// Makes a single attribute value absolute. Values that already carry a
+/// scheme (`https:`, `data:`, ...), are protocol-relative (`//host/..`) or are
+/// fragments (`#..`) are returned unchanged. Leading `/` and `./` segments are
+/// dropped so that both `main.js` (Angular) and `/./assets/main.js` (Dioxus)
+/// become `{base}/main.js` and `{base}/assets/main.js` respectively.
+fn absolute_url(value: &str, base: &str) -> String {
+    let has_scheme = value.split_once(':').is_some_and(|(scheme, _)| {
+        !scheme.is_empty()
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    });
+    if has_scheme || value.starts_with("//") || value.starts_with('#') {
+        return value.to_string();
+    }
+
+    let mut path = value;
+    while let Some(stripped) = path.strip_prefix("./").or_else(|| path.strip_prefix('/')) {
+        path = stripped;
+    }
+    format!("{base}/{path}")
+}
+
+/// Rewrites every `src`/`href` attribute in `html` to be an absolute URL on
+/// `base_url`. This includes `<base href="/">`, which becomes `{base_url}/`, so
+/// URLs that the UI builds at runtime (e.g. the WebAssembly module and
+/// stylesheets of the Dioxus UI) resolve against the server as well.
+fn rewrite_resource_urls(html: &str, base_url: &str) -> String {
+    let base = base_url.trim_end_matches('/');
+    let mut out = String::with_capacity(html.len() + 256);
+    let mut cursor = 0;
+
+    while let Some((start, attr_len)) = find_url_attribute(html, cursor) {
+        let value_start = start + attr_len;
+        let Some(value_len) = html[value_start..].find('"') else {
+            break;
+        };
+        out.push_str(&html[cursor..value_start]);
+        out.push_str(&absolute_url(
+            &html[value_start..value_start + value_len],
+            base,
+        ));
+        cursor = value_start + value_len;
+    }
+    out.push_str(&html[cursor..]);
+    out
 }
 
 pub async fn start_web_server(
@@ -885,5 +954,60 @@ mod tests {
         assert!(worker.await.unwrap_err().is_cancelled());
         other_fs::remove_file(output).unwrap();
         other_fs::remove_dir(directory).unwrap();
+    }
+
+    const BASE: &str = "http://127.0.0.1:27950";
+
+    #[test]
+    fn rewrites_dioxus_output() {
+        let html = concat!(
+            "<head><base href=\"/\">",
+            "<link rel=\"preload\" as=\"script\" href=\"/./assets/ui-dxh1.js\" crossorigin></head>",
+            "<body><script type=\"module\" async src=\"/./assets/ui-dxh1.js\"></script></body>",
+        );
+        let expected = concat!(
+            "<head><base href=\"http://127.0.0.1:27950/\">",
+            "<link rel=\"preload\" as=\"script\" href=\"http://127.0.0.1:27950/assets/ui-dxh1.js\" crossorigin></head>",
+            "<body><script type=\"module\" async src=\"http://127.0.0.1:27950/assets/ui-dxh1.js\"></script></body>",
+        );
+        assert_eq!(rewrite_resource_urls(html, BASE), expected);
+    }
+
+    #[test]
+    fn rewrites_bare_relative_urls() {
+        let html = "<link href=\"favicon.ico\"><script src=\"main.js\"></script>";
+        assert_eq!(
+            rewrite_resource_urls(html, BASE),
+            "<link href=\"http://127.0.0.1:27950/favicon.ico\"><script src=\"http://127.0.0.1:27950/main.js\"></script>"
+        );
+    }
+
+    #[test]
+    fn leaves_absolute_and_fragment_urls_alone() {
+        let html = concat!(
+            "<link href=\"https://fonts.googleapis.com/icon?family=Material+Icons\">",
+            "<link href=\"//cdn.example.com/x.css\">",
+            "<img src=\"data:image/png;base64,AAAA\">",
+            "<a href=\"#top\">top</a>",
+        );
+        assert_eq!(rewrite_resource_urls(html, BASE), html);
+    }
+
+    #[test]
+    fn ignores_attributes_that_only_end_in_src_or_href() {
+        let html = "<div data-src=\"x.png\" data-href=\"y\"></div>";
+        assert_eq!(rewrite_resource_urls(html, BASE), html);
+    }
+
+    #[test]
+    fn tolerates_trailing_slash_on_base_and_unterminated_attribute() {
+        assert_eq!(
+            rewrite_resource_urls("<script src=\"a.js\">", "http://h:1/"),
+            "<script src=\"http://h:1/a.js\">"
+        );
+        assert_eq!(
+            rewrite_resource_urls("<a href=\"oops", BASE),
+            "<a href=\"oops"
+        );
     }
 }

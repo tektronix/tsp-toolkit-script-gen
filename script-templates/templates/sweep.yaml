@@ -232,7 +232,7 @@ body: |
       error("{{this}}")
       {{/each}}
       {{#if tsplink_node_count}}
-      local nodes = tsplink.initialize({{tsplink_node_count}})
+      local nodes = tsplink.initialize()
       print("Initialized nodes: ", nodes)
       {{/if}}
       {{#if step_points}}

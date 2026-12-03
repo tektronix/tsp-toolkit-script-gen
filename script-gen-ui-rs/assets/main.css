@@ -56,6 +56,7 @@ input:focus {
   padding: 5px;
   border-radius: 8px;
   min-height: 25px;
+  margin-top: 7px;
   position: relative;
   background: var(--vscode-editor-background);
 }
@@ -109,6 +110,8 @@ input:focus {
   flex-direction: column;
   width: 63%;
   background-color: var(--vscode-editor-background);
+  padding-top: 7px;
+  box-sizing: border-box;
 }
 
 .timing-autorangebox {

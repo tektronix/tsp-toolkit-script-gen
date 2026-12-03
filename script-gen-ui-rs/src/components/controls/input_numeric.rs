@@ -54,11 +54,13 @@ pub fn InputNumeric(
                     }
                 },
                 onkeydown: move |evt| {
-                    if evt.key() == Key::Enter {
+                    let key = evt.key();
+                    if key == Key::Enter || key == Key::Tab {
                         if let Some(input) = input_from_keyboard(&evt) {
                             commit(input);
                         }
-                    } else if evt.key() == Key::Tab {
+                    }
+                    if key == Key::Tab {
                         select_focused_input_soon();
                     }
                 },

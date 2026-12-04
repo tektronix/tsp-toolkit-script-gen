@@ -273,7 +273,7 @@ const BLENDER_INPUTS: usize = 4;
 ///
 /// ASSUMPTION: The MP5103 documentation available to this project does not state the number of
 /// trigger blenders, so this matches the 2600B series (`trigger.blender[1]` to `[6]`).
-const MAX_BLENDERS: usize = 6;
+const MAX_BLENDERS: usize = 4;
 
 /// The synchronization values of the template computed by
 /// [`SweepModel::define_synchronization`].

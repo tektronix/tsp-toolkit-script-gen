@@ -30,6 +30,8 @@ pub struct SweepConfig {
 
     #[serde(skip_deserializing)]
     pub status_msg: Option<StatusMsg>,
+    #[serde(skip_deserializing)]
+    pub active_statuses: Vec<StatusMsg>,
     // #[serde(skip)]
     // line_frequency: i32,
     // #[serde(skip)]
@@ -54,6 +56,7 @@ impl SweepConfig {
             sweep_global_parameters: SweepGlobalParameters::new(),
             device_list: Vec::new(),
             status_msg: None,
+            active_statuses: Vec::new(),
         }
     }
 
@@ -160,15 +163,7 @@ impl SweepConfig {
         self.remove_unused_invalid_channels();
         self.update_channel_devices();
 
-        if self.device_list.iter().any(|d| d.in_use && !d.is_valid) {
-            self.status_msg = Some(StatusMsg::new(
-            StatusType::Error,
-            String::from("Some channels in use are invalid. Re-assign the invalid channels for the generated script to be functional"),
-            Some(0),
-        ));
-        }
-
-        self.check_bias_only_configuration();
+        self.evaluate();
     }
 
     fn process_slots(&mut self, node_id: &str, mainframe: &str, slots: &[Slot]) {
@@ -341,6 +336,54 @@ impl SweepConfig {
                 self.sweep_global_parameters.list_sweep,
             );
         }
+
+        self.refresh_active_statuses();
+    }
+
+    fn refresh_active_statuses(&mut self) {
+        let channels = self
+            .bias_channels
+            .iter()
+            .map(|channel| &channel.common_chan_attributes)
+            .chain(self.step_channels.iter().map(|channel| {
+                &channel.start_stop_channel.common_chan_attributes
+            }))
+            .chain(self.sweep_channels.iter().map(|channel| {
+                &channel.start_stop_channel.common_chan_attributes
+            }));
+
+        let mut active_statuses: Vec<_> = channels
+            .filter_map(|channel| {
+                let mut matches = self.device_list.iter().filter(|device| {
+                    device._id == channel.device_id && device.model == channel.device_model
+                });
+                match (matches.next(), matches.next()) {
+                    (Some(device), None) if device.is_valid => None,
+                    (Some(_), None) => Some(format!(
+                        "Channel '{}' is assigned to an invalid device. Re-assign the channel.",
+                        channel.chan_name
+                    )),
+                    _ => Some(format!(
+                        "Channel '{}' has an unresolved device assignment. Re-assign the channel.",
+                        channel.chan_name
+                    )),
+                }
+            })
+            .map(|message| StatusMsg::new(StatusType::Error, message, None))
+            .collect();
+
+        if !self.bias_channels.is_empty()
+            && self.step_channels.is_empty()
+            && self.sweep_channels.is_empty()
+        {
+            active_statuses.push(StatusMsg::new(
+                StatusType::Warning,
+                String::from("Only bias channels are configured. Please add a step or sweep channel to generate a functional script."),
+                None,
+            ));
+        }
+
+        self.active_statuses = active_statuses;
     }
 
     /// Restores the module model for channels saved before `device_model` existed.
@@ -398,12 +441,6 @@ impl SweepConfig {
                 channel.device = device.clone();
             } else {
                 channel.device.is_valid = false;
-                let message = format!(
-                    "Cannot uniquely resolve device {} (model '{}'). Re-assign the channel.",
-                    channel.device_id, channel.device_model
-                );
-                println!("{message}");
-                self.status_msg = Some(StatusMsg::new(StatusType::Error, message, Some(0)));
             }
         }
     }
@@ -415,7 +452,6 @@ impl SweepConfig {
         };
         self.device_list[index].in_use = false;
 
-        self.check_bias_only_configuration();
         true
     }
 
@@ -598,20 +634,6 @@ impl SweepConfig {
     pub fn remove_unused_invalid_channels(&mut self) {
         self.device_list
             .retain(|device| device.is_valid || device.in_use);
-    }
-
-    /// Checks if only bias channels are configured and sets appropriate warning message
-    fn check_bias_only_configuration(&mut self) {
-        if !self.bias_channels.is_empty()
-            && self.step_channels.is_empty()
-            && self.sweep_channels.is_empty()
-        {
-            self.status_msg = Some(StatusMsg::new(
-                StatusType::Warning,
-                String::from("Only bias channels are configured. Please add a step or sweep channel to generate a functional script."),
-                None,
-            ));
-        }
     }
 
     fn get_range_limits(metadata: &MetadataEnum, key: &str) -> Option<(f64, f64)> {
@@ -930,6 +952,7 @@ mod tests {
             }
 
             config.update_channel_devices();
+            config.evaluate();
             assert!(
                 !config.step_channels[0]
                     .start_stop_channel
@@ -938,8 +961,43 @@ mod tests {
                     .is_valid,
                 "{case}"
             );
-            assert!(config.status_msg.is_some(), "{case}");
+            assert!(!config.active_statuses.is_empty(), "{case}");
         }
+    }
+
+    #[test]
+    fn active_statuses_keep_remaining_invalid_channel_until_all_are_resolved() {
+        let mut first_device = device("MSMU60-2", 1);
+        first_device.is_valid = false;
+        first_device.in_use = true;
+        let mut second_device = device("MSMU60-2", 2);
+        second_device.is_valid = false;
+        second_device.in_use = true;
+
+        let mut config = SweepConfig::new();
+        config.device_list = vec![first_device.clone(), second_device.clone()];
+        config.step_channels.push(StepChannel::new(
+            "step1".to_string(),
+            first_device,
+            10,
+        ));
+        config.sweep_channels.push(SweepChannel::new(
+            "sweep1".to_string(),
+            second_device,
+            10,
+        ));
+
+        config.evaluate();
+        assert_eq!(config.active_statuses.len(), 2);
+
+        config.device_list[0].is_valid = true;
+        config.evaluate();
+        assert_eq!(config.active_statuses.len(), 1);
+        assert!(config.active_statuses[0].message.contains("sweep1"));
+
+        config.device_list[1].is_valid = true;
+        config.evaluate();
+        assert!(config.active_statuses.is_empty());
     }
 
     #[test]

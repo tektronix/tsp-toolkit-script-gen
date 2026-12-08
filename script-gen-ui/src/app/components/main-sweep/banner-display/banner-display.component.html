@@ -1,9 +1,11 @@
-<div
-  class="banner-display"
-  [ngClass]="statusMsg.status_type.toString().toLowerCase()"
-  *ngIf="statusMsg"
->
-  <span class="status-message" [title]="statusMsg.message">{{
-    statusMsg.message
-  }}</span>
+<div class="banner-list">
+  <div
+    *ngFor="let entry of statusMsgs"
+    class="banner-display"
+    [ngClass]="entry.status.status_type.toString().toLowerCase()"
+  >
+    <span class="status-message" [title]="entry.status.message">{{
+      entry.status.message
+    }}</span>
+  </div>
 </div>

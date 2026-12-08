@@ -86,7 +86,7 @@ export class WebSocketService {
         status_type: StatusType.Error, 
         time_stamp: Date.now().toString()
       });
-      this.statusService.show(msg);
+      this.statusService.add(msg);
   }
 }
 

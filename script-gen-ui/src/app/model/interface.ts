@@ -139,6 +139,7 @@ export interface ISweepConfig {
   sweep_global_parameters: ISweepGlobalParameters;
   device_list: IDevice[];
   status_msg?: IStatusMsg;
+  active_statuses?: IStatusMsg[];
 }
 
 export interface ISweepModel {

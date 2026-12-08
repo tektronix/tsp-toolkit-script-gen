@@ -1,3 +1,8 @@
+.banner-list {
+  max-height: 20vh;
+  overflow-y: auto;
+}
+
 .banner-display {
   display: flex;
   align-items: center;

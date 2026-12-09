@@ -1,12 +1,12 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 use crate::{
     device::Device,
     instr_metadata::{base_metadata::Metadata, enum_metadata::MetadataEnum},
     model::{
         chan_data::{
-            bias_channel::BiasChannel, step_channel::StepChannel, sweep_channel::SweepChannel,
+            bias_channel::BiasChannel, default_channel::CommonChanAttributes,
+            step_channel::StepChannel, sweep_channel::SweepChannel,
         },
         sweep_data::status_msg::{StatusMsg, StatusType},
         system_info::{Root, Slot},
@@ -57,6 +57,7 @@ impl SweepConfig {
         }
     }
 
+    /// Adds channels from localnode and all MP5103 mainframe nodes in active systems.
     pub fn create_device_list(&mut self, system_info: &str) -> bool {
         let mut is_device_found = false;
         let res = serde_json::from_str::<Root>(system_info);
@@ -82,30 +83,22 @@ impl SweepConfig {
                         }
                     };
 
-                // Try localnode first
-                let found_local = if system.local_node == "MP5103" {
+                if system.local_node == "MP5103" {
                     let found = process_slots("localnode", &system.local_node, &system.slots);
                     if !found {
                         println!("All modules are empty in localnode. Checking nodes...");
                     }
-                    found
-                } else {
-                    false
-                };
+                }
 
-                // If not found in localnode, check nodes
-                if !found_local {
-                    if let Some(nodes) = &system.nodes {
-                        for node in nodes.iter().filter(|n| n.mainframe == "MP5103") {
-                            let found = process_slots(&node.node_id, &node.mainframe, &node.slots);
-                            if found {
-                                break;
-                            }
+                if let Some(nodes) = &system.nodes {
+                    for node in nodes.iter().filter(|n| n.mainframe == "MP5103") {
+                        let found = process_slots(&node.node_id, &node.mainframe, &node.slots);
+                        if !found {
                             println!("All modules are empty in node {}. Skipping.", node.node_id);
                         }
-                    } else {
-                        println!("No nodes found in the system info.");
                     }
+                } else {
+                    println!("No nodes found in the system info.");
                 }
             }
         } else if let Err(e) = res {
@@ -115,11 +108,18 @@ impl SweepConfig {
         is_device_found
     }
 
+    /// Refreshes localnode and all MP5103 mainframe nodes with non-empty slots in active systems.
+    /// Missing or mismatched devices are retained only while in use.
     pub fn update_devices_for_changed_slots(&mut self, system_info: &str) {
         self.status_msg = None;
 
         let res = serde_json::from_str::<Root>(system_info);
         let mut found_any_valid_slots = false;
+
+        // Only devices confirmed by this snapshot become valid again.
+        for device in &mut self.device_list {
+            device.is_valid = false;
+        }
 
         if let Ok(root) = res {
             for system in root.systems.into_iter().filter(|s| s.is_active) {
@@ -137,19 +137,13 @@ impl SweepConfig {
                         })
                     };
 
-                // Try localnode first
                 if system.local_node == "MP5103" {
                     processed = process("localnode", &system.local_node, &system.slots);
                 }
 
-                // If not processed, try nodes
-                if !processed {
-                    if let Some(nodes) = &system.nodes {
-                        if nodes.iter().any(|n| {
-                            n.mainframe == "MP5103" && process(&n.node_id, &n.mainframe, &n.slots)
-                        }) {
-                            processed = true;
-                        }
+                if let Some(nodes) = &system.nodes {
+                    for node in nodes.iter().filter(|n| n.mainframe == "MP5103") {
+                        processed |= process(&node.node_id, &node.mainframe, &node.slots);
                     }
                 }
 
@@ -160,18 +154,17 @@ impl SweepConfig {
         }
 
         if !found_any_valid_slots {
-            for device in &mut self.device_list {
-                device.is_valid = false;
-            }
             println!("No valid slots found or system_info is empty. All devices invalidated.");
         }
 
         self.remove_unused_invalid_channels();
+        self.update_channel_devices();
 
         if self.device_list.iter().any(|d| d.in_use && !d.is_valid) {
             self.status_msg = Some(StatusMsg::new(
             StatusType::Error,
             String::from("Some channels in use are invalid. Re-assign the invalid channels for the generated script to be functional"),
+            Some(0),
         ));
         }
 
@@ -180,13 +173,13 @@ impl SweepConfig {
 
     fn process_slots(&mut self, node_id: &str, mainframe: &str, slots: &[Slot]) {
         for slot in slots {
-            // Find all indices of devices matching this slot_id
+            // Match the slot within its node, not across mainframes.
             let matching_indices: Vec<_> = self
                 .device_list
                 .iter()
                 .enumerate()
                 .filter_map(|(i, d)| {
-                    if d.slot_id == slot.slot_id {
+                    if d.node_id == node_id && d.slot_id == slot.slot_id {
                         Some(i)
                     } else {
                         None
@@ -206,9 +199,6 @@ impl SweepConfig {
             for &idx in &matching_indices {
                 let device = &mut self.device_list[idx];
                 device.is_valid = device.model == slot.module;
-                if device.is_valid {
-                    self.update_device_and_related_channels_node(idx, node_id);
-                }
             }
 
             // 3. Ensure at most one valid device for each channel (1 and 2)
@@ -231,60 +221,6 @@ impl SweepConfig {
                     valid_channels.push(channel);
                 }
             }
-        }
-    }
-
-    /// Updates the node info for the device and all related channels if the `node_id` has changed.
-    fn update_device_and_related_channels_node(&mut self, device_idx: usize, new_node_id: &str) {
-        let device = &mut self.device_list[device_idx];
-        if device.node_id == new_node_id {
-            return;
-        }
-        let old_id = device._id.clone();
-        device.update_node_info(new_node_id.to_string());
-        let new_id = device._id.clone();
-        let updated_device = device.clone();
-
-        // Helper closure to update device_id and device
-        let update_channel = |chan_device_id: &mut String, chan_device: &mut Device| {
-            if *chan_device_id == old_id {
-                chan_device_id.clone_from(&new_id);
-                *chan_device = updated_device.clone();
-            }
-        };
-
-        // Update bias channels
-        for bias_channel in &mut self.bias_channels {
-            update_channel(
-                &mut bias_channel.common_chan_attributes.device_id,
-                &mut bias_channel.common_chan_attributes.device,
-            );
-        }
-        // Update step channels
-        for step_channel in &mut self.step_channels {
-            update_channel(
-                &mut step_channel
-                    .start_stop_channel
-                    .common_chan_attributes
-                    .device_id,
-                &mut step_channel
-                    .start_stop_channel
-                    .common_chan_attributes
-                    .device,
-            );
-        }
-        // Update sweep channels
-        for sweep_channel in &mut self.sweep_channels {
-            update_channel(
-                &mut sweep_channel
-                    .start_stop_channel
-                    .common_chan_attributes
-                    .device_id,
-                &mut sweep_channel
-                    .start_stop_channel
-                    .common_chan_attributes
-                    .device,
-            );
         }
     }
 
@@ -407,59 +343,104 @@ impl SweepConfig {
         }
     }
 
-    pub fn update_channel_devices(&mut self) {
-        let device_map: HashMap<String, Device> = self
-            .device_list
-            .iter()
-            .map(|device| (device._id.clone(), device.clone()))
-            .collect();
-
-        // Update bias channels
-        for bias_channel in &mut self.bias_channels {
-            if let Some(device) = device_map.get(&bias_channel.common_chan_attributes.device_id) {
-                bias_channel.common_chan_attributes.device = device.clone();
-            }
-        }
-
-        // Update step channels
-        for step_channel in &mut self.step_channels {
-            if let Some(device) = device_map.get(
-                &step_channel
-                    .start_stop_channel
-                    .common_chan_attributes
-                    .device_id,
-            ) {
-                step_channel
-                    .start_stop_channel
-                    .common_chan_attributes
-                    .device = device.clone();
-            }
-        }
-
-        // Update sweep channels
-        for sweep_channel in &mut self.sweep_channels {
-            if let Some(device) = device_map.get(
-                &sweep_channel
-                    .start_stop_channel
-                    .common_chan_attributes
-                    .device_id,
-            ) {
-                sweep_channel
-                    .start_stop_channel
-                    .common_chan_attributes
-                    .device = device.clone();
+    /// Restores the module model for channels saved before `device_model` existed.
+    ///
+    /// Legacy reassignment between modules at the same address never took effect, so the channel
+    /// is still bound to the saved device at that address that is marked in use, even if a
+    /// replacement module now shares the address. Must run before `evaluate()`.
+    pub fn backfill_legacy_device_models(&mut self) {
+        let device_list = &self.device_list;
+        let channels = self
+            .bias_channels
+            .iter_mut()
+            .map(|c| &mut c.common_chan_attributes)
+            .chain(
+                self.step_channels
+                    .iter_mut()
+                    .map(|c| &mut c.start_stop_channel.common_chan_attributes),
+            )
+            .chain(
+                self.sweep_channels
+                    .iter_mut()
+                    .map(|c| &mut c.start_stop_channel.common_chan_attributes),
+            );
+        for channel in channels.filter(|c| c.device_model.is_empty()) {
+            let mut in_use = device_list
+                .iter()
+                .filter(|device| device._id == channel.device_id && device.in_use);
+            if let (Some(device), None) = (in_use.next(), in_use.next()) {
+                channel.device_model.clone_from(&device.model);
             }
         }
     }
 
-    pub fn remove_channel(&mut self, chan_id: &str) {
-        self.device_list.iter_mut().for_each(|device| {
-            if device._id == chan_id {
-                device.in_use = false;
+    /// Synchronizes assigned device copies using the address and module model.
+    pub fn update_channel_devices(&mut self) {
+        let channels = self
+            .bias_channels
+            .iter_mut()
+            .map(|c| &mut c.common_chan_attributes)
+            .chain(
+                self.step_channels
+                    .iter_mut()
+                    .map(|c| &mut c.start_stop_channel.common_chan_attributes),
+            )
+            .chain(
+                self.sweep_channels
+                    .iter_mut()
+                    .map(|c| &mut c.start_stop_channel.common_chan_attributes),
+            );
+        for channel in channels {
+            let mut matches = self.device_list.iter().filter(|device| {
+                device._id == channel.device_id && device.model == channel.device_model
+            });
+            if let (Some(device), None) = (matches.next(), matches.next()) {
+                channel.device = device.clone();
+            } else {
+                channel.device.is_valid = false;
+                let message = format!(
+                    "Cannot uniquely resolve device {} (model '{}'). Re-assign the channel.",
+                    channel.device_id, channel.device_model
+                );
+                println!("{message}");
+                self.status_msg = Some(StatusMsg::new(StatusType::Error, message, Some(0)));
             }
-        });
+        }
+    }
+
+    /// Releases only the selected address and module model.
+    pub fn remove_channel_for_model(&mut self, chan_id: &str, model: &str) -> bool {
+        let Some(index) = self.resolve_device_index(chan_id, model) else {
+            return false;
+        };
+        self.device_list[index].in_use = false;
 
         self.check_bias_only_configuration();
+        true
+    }
+
+    fn channel_operation_error(&mut self, message: String) {
+        println!("{message}");
+        self.status_msg = Some(StatusMsg::new(StatusType::Error, message, Some(0)));
+    }
+
+    fn resolve_device_index(&mut self, address: &str, model: &str) -> Option<usize> {
+        if model.is_empty() {
+            self.channel_operation_error(format!("Module model is required for device {address}."));
+            return None;
+        }
+        let mut matches = self
+            .device_list
+            .iter()
+            .enumerate()
+            .filter(|(_, device)| device._id == address && device.model == model);
+        if let (Some((index, _)), None) = (matches.next(), matches.next()) {
+            return Some(index);
+        }
+        self.channel_operation_error(format!(
+            "Cannot uniquely resolve device {address} (model '{model}'). Re-assign the channel."
+        ));
+        None
     }
 
     pub fn add_channel(&mut self, chan_type: &str) {
@@ -502,90 +483,116 @@ impl SweepConfig {
             self.status_msg = Some(StatusMsg::new(
                 StatusType::Warning,
                 String::from("No valid or free device found to add a new channel."),
+                None,
             ));
         }
     }
 
-    pub fn update_channel(&mut self, chan_type: &str, old_chan_id: &str, new_chan_id: &str) {
-        let new_device_idx = self.device_list.iter().position(|d| d._id == new_chan_id);
-        let old_device_idx = self.device_list.iter().position(|d| d._id == old_chan_id);
+    /// Reassigns a channel using both device address and module model.
+    pub fn update_channel_for_models(
+        &mut self,
+        chan_type: &str,
+        old_chan_id: &str,
+        new_chan_id: &str,
+        old_model: &str,
+        new_model: &str,
+    ) -> bool {
+        // Resolve by address and model so a replaced module at the same address is not mistaken
+        // for the channel's original device.
+        let Some(old_idx) = self.resolve_device_index(old_chan_id, old_model) else {
+            return false;
+        };
+        let Some(new_idx) = self.resolve_device_index(new_chan_id, new_model) else {
+            return false;
+        };
 
-        match new_device_idx {
-            Some(new_idx) if self.device_list[new_idx].is_valid => {
-                // Set old device as not in use
-                if let Some(old_idx) = old_device_idx {
-                    self.device_list[old_idx].in_use = false;
-                }
-                // Set new device as in use
-                self.device_list[new_idx].in_use = true;
-                let new_device = self.device_list[new_idx].clone();
+        // Match the channel's current device by both address and model.
+        let matches_channel = |channel: &CommonChanAttributes| {
+            channel.device_id == old_chan_id && channel.device_model == old_model
+        };
 
-                if chan_type == "bias" {
-                    if let Some(bias_channel) = self
-                        .bias_channels
-                        .iter_mut()
-                        .find(|chan| chan.common_chan_attributes.device_id == old_chan_id)
-                    {
-                        let mut new_bias_channel = BiasChannel::new(
-                            bias_channel.common_chan_attributes.chan_name.clone(),
-                            new_device,
-                        );
-                        new_bias_channel
-                            .common_chan_attributes
-                            .uuid
-                            .clone_from(&bias_channel.common_chan_attributes.uuid);
-                        *bias_channel = new_bias_channel;
-                    }
-                } else if chan_type == "step" {
-                    if let Some(step_channel) = self.step_channels.iter_mut().find(|chan| {
-                        chan.start_stop_channel.common_chan_attributes.device_id == old_chan_id
-                    }) {
-                        let mut new_step_channel = StepChannel::new(
-                            step_channel
-                                .start_stop_channel
-                                .common_chan_attributes
-                                .chan_name
-                                .clone(),
-                            new_device,
-                            self.step_global_parameters.step_points.value,
-                        );
-                        new_step_channel
-                            .start_stop_channel
-                            .common_chan_attributes
-                            .uuid
-                            .clone_from(
-                                &step_channel.start_stop_channel.common_chan_attributes.uuid,
-                            );
-                        *step_channel = new_step_channel;
-                    }
-                } else if chan_type == "sweep" {
-                    if let Some(sweep_channel) = self.sweep_channels.iter_mut().find(|chan| {
-                        chan.start_stop_channel.common_chan_attributes.device_id == old_chan_id
-                    }) {
-                        let mut new_sweep_channel = SweepChannel::new(
-                            sweep_channel
-                                .start_stop_channel
-                                .common_chan_attributes
-                                .chan_name
-                                .clone(),
-                            new_device,
-                            self.sweep_global_parameters.sweep_points.value,
-                        );
-                        new_sweep_channel
-                            .start_stop_channel
-                            .common_chan_attributes
-                            .uuid
-                            .clone_from(
-                                &sweep_channel.start_stop_channel.common_chan_attributes.uuid,
-                            );
-                        *sweep_channel = new_sweep_channel;
-                    }
-                }
-            }
-            _ => {
-                // If the new device is not valid or not found, we can log an error or update the status message
-            }
+        // Count matches only within the requested channel type; reassignment must target one channel.
+        let matching_channels = match chan_type {
+            "bias" => self
+                .bias_channels
+                .iter()
+                .filter(|channel| matches_channel(&channel.common_chan_attributes))
+                .count(),
+            "step" => self
+                .step_channels
+                .iter()
+                .filter(|channel| {
+                    matches_channel(&channel.start_stop_channel.common_chan_attributes)
+                })
+                .count(),
+            "sweep" => self
+                .sweep_channels
+                .iter()
+                .filter(|channel| {
+                    matches_channel(&channel.start_stop_channel.common_chan_attributes)
+                })
+                .count(),
+            _ => 0,
+        };
+
+        // Reject ambiguous channel matches and unavailable targets before changing either channel
+        // data or device usage state.
+        if matching_channels != 1
+            || !self.device_list[new_idx].is_valid
+            || (new_idx != old_idx && self.device_list[new_idx].in_use)
+        {
+            self.channel_operation_error(String::from(
+                "Cannot reassign channel: assignment is missing or ambiguous, or the selected device is invalid or in use.",
+            ));
+            return false;
         }
+
+        // Avoid rebuilding the channel when the selection has not actually changed.
+        if old_idx == new_idx {
+            return true;
+        }
+
+        let mut new_device = self.device_list[new_idx].clone();
+        new_device.in_use = true;
+
+        // Migration retains settings supported by the target device and adapts unsupported ones.
+        let updated = match chan_type {
+            "bias" => self
+                .bias_channels
+                .iter_mut()
+                .find(|channel| matches_channel(&channel.common_chan_attributes))
+                .map(|channel| channel.migrate_to_device(new_device))
+                .is_some(),
+            "step" => self
+                .step_channels
+                .iter_mut()
+                .find(|channel| matches_channel(&channel.start_stop_channel.common_chan_attributes))
+                .map(|channel| {
+                    channel.start_stop_channel.migrate_to_device(new_device);
+                })
+                .is_some(),
+            "sweep" => self
+                .sweep_channels
+                .iter_mut()
+                .find(|channel| matches_channel(&channel.start_stop_channel.common_chan_attributes))
+                .map(|channel| {
+                    channel.start_stop_channel.migrate_to_device(new_device);
+                })
+                .is_some(),
+            _ => false,
+        };
+
+        if !updated {
+            self.channel_operation_error(String::from(
+                "Cannot reassign channel: assignment is missing or ambiguous, or the selected device is invalid or in use.",
+            ));
+            return false;
+        }
+
+        // Release the old device only after the channel migration has succeeded.
+        self.device_list[new_idx].in_use = true;
+        self.device_list[old_idx].in_use = false;
+        true
     }
 
     pub fn remove_unused_invalid_channels(&mut self) {
@@ -602,6 +609,7 @@ impl SweepConfig {
             self.status_msg = Some(StatusMsg::new(
                 StatusType::Warning,
                 String::from("Only bias channels are configured. Please add a step or sweep channel to generate a functional script."),
+                None,
             ));
         }
     }
@@ -617,5 +625,342 @@ impl SweepConfig {
 
     pub fn reset(&mut self) {
         *self = Self::new();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        instr_metadata::base_metadata::BaseMetadata,
+        model::{
+            chan_data::{step_channel::StepChannel, sweep_channel::SweepChannel},
+            sweep_data::parameters::ParameterFloat,
+            system_info::Slot,
+        },
+    };
+    use serde_json::json;
+
+    fn device(module: &str, channel: i32) -> Device {
+        let slot = Slot {
+            slot_id: "slot[1]".to_string(),
+            module: module.to_string(),
+        };
+        Device::new("localnode", "MP5103", &slot, channel)
+    }
+
+    #[test]
+    fn reassignment_migrates_sweep_settings_between_models_at_the_same_address() {
+        let mut old_device = device("MSMU200-2", 1);
+        old_device.in_use = true;
+        let new_device = device("MSMU60-2", 1);
+        let mut config = SweepConfig::new();
+        config.device_list = vec![old_device.clone(), new_device.clone()];
+        config.sweep_global_parameters.sweep_points.value = 3;
+        config.sweep_global_parameters.list_sweep = true;
+
+        let mut channel = SweepChannel::new("sweep1".to_string(), old_device.clone(), 3);
+        let common = &mut channel.start_stop_channel.common_chan_attributes;
+        common.source_range.value = "200 V".to_string();
+        channel.start_stop_channel.start.value = 10.0;
+        channel.start_stop_channel.stop.value = 180.0;
+        channel.start_stop_channel.list = vec![
+            ParameterFloat::new("list_0", 10.0, Some(BaseMetadata::UNIT_VOLTS.to_string())),
+            ParameterFloat::new("list_1", 100.0, Some(BaseMetadata::UNIT_VOLTS.to_string())),
+            ParameterFloat::new("list_2", 180.0, Some(BaseMetadata::UNIT_VOLTS.to_string())),
+        ];
+        let original_uuid = common.uuid.clone();
+        config.sweep_channels.push(channel);
+
+        assert!(config.update_channel_for_models(
+            "sweep",
+            &old_device._id,
+            &new_device._id,
+            &old_device.model,
+            &new_device.model,
+        ));
+
+        let migrated = &config.sweep_channels[0].start_stop_channel;
+        assert_eq!(
+            migrated.common_chan_attributes.device_model,
+            new_device.model
+        );
+        assert_eq!(migrated.common_chan_attributes.uuid, original_uuid);
+        assert_eq!(migrated.common_chan_attributes.source_range.value, "60 V");
+        assert!((migrated.stop.value - 60.6).abs() < 1e-9);
+        assert_eq!(migrated.list.len(), 3);
+        assert_eq!(
+            migrated
+                .list
+                .iter()
+                .map(|point| point.value)
+                .collect::<Vec<_>>(),
+            vec![10.0, 60.6, 60.6]
+        );
+        assert!(!config.device_list[0].in_use);
+        assert!(config.device_list[1].in_use);
+    }
+
+    #[test]
+    fn reassignment_preserves_step_configuration() {
+        let mut old_device = device("MSMU60-2", 1);
+        old_device.in_use = true;
+        let new_device = device("MSMU60-2", 2);
+        let mut config = SweepConfig::new();
+        config.device_list = vec![old_device.clone(), new_device.clone()];
+
+        let mut channel = StepChannel::new("step1".to_string(), old_device.clone(), 3);
+        channel.start_stop_channel.start.value = 2.0;
+        channel.start_stop_channel.stop.value = 5.0;
+        channel.start_stop_channel.list = vec![
+            ParameterFloat::new("list_0", 1.0, Some(BaseMetadata::UNIT_VOLTS.to_string())),
+            ParameterFloat::new("list_1", 3.0, Some(BaseMetadata::UNIT_VOLTS.to_string())),
+            ParameterFloat::new("list_2", 4.0, Some(BaseMetadata::UNIT_VOLTS.to_string())),
+        ];
+        config.step_channels.push(channel);
+
+        assert!(config.update_channel_for_models(
+            "step",
+            &old_device._id,
+            &new_device._id,
+            &old_device.model,
+            &new_device.model,
+        ));
+
+        let migrated = &config.step_channels[0].start_stop_channel;
+        assert_eq!(migrated.common_chan_attributes.device_id, new_device._id);
+        assert_eq!(migrated.start.value, 2.0);
+        assert_eq!(migrated.stop.value, 5.0);
+        assert_eq!(
+            migrated
+                .list
+                .iter()
+                .map(|point| point.value)
+                .collect::<Vec<_>>(),
+            vec![1.0, 3.0, 4.0]
+        );
+    }
+
+    #[test]
+    fn reassignment_migrates_bias_settings_to_target_capabilities() {
+        let mut old_device = device("MSMU60-2", 1);
+        old_device.in_use = true;
+        let new_device = device("MPSU50-2ST", 2);
+        let mut config = SweepConfig::new();
+        config.device_list = vec![old_device.clone(), new_device.clone()];
+
+        let mut channel = BiasChannel::new("bias1".to_string(), old_device.clone());
+        channel.bias.value = 200.0;
+        config.bias_channels.push(channel);
+
+        assert!(config.update_channel_for_models(
+            "bias",
+            &old_device._id,
+            &new_device._id,
+            &old_device.model,
+            &new_device.model,
+        ));
+
+        let migrated = &config.bias_channels[0];
+        assert_eq!(
+            migrated.common_chan_attributes.device_model,
+            new_device.model
+        );
+        assert!((migrated.bias.value - 50.1).abs() < 1e-9);
+        assert!(migrated.common_chan_attributes.source_limitv.is_none());
+        assert!(migrated.common_chan_attributes.sense_mode.is_none());
+        assert!(!config.device_list[0].in_use);
+        assert!(config.device_list[1].in_use);
+    }
+
+    #[test]
+    fn rejected_reassignment_does_not_mutate_devices_or_channels() {
+        for case in [
+            "missing-target",
+            "ambiguous-target",
+            "invalid-target",
+            "in-use-target",
+            "missing-channel",
+            "missing-model",
+        ] {
+            let mut config = SweepConfig::new();
+            let mut old_device = device("MSMU60-2", 1);
+            old_device.in_use = true;
+            let new_device = device("MSMU60-2", 2);
+            config.device_list = vec![old_device.clone(), new_device.clone()];
+            config.step_channels.push(StepChannel::new(
+                "step1".to_string(),
+                old_device.clone(),
+                10,
+            ));
+
+            match case {
+                "missing-target" => {
+                    config.device_list.pop();
+                }
+                "ambiguous-target" => config.device_list.push(new_device.clone()),
+                "invalid-target" => config.device_list[1].is_valid = false,
+                "in-use-target" => config.device_list[1].in_use = true,
+                "missing-channel" => config.step_channels.clear(),
+                "missing-model" => {
+                    config.step_channels[0]
+                        .start_stop_channel
+                        .common_chan_attributes
+                        .device_model
+                        .clear();
+                }
+                _ => unreachable!(),
+            }
+
+            let before = json!([config.device_list, config.step_channels]);
+            assert!(
+                !config.update_channel_for_models(
+                    "step",
+                    &old_device._id,
+                    &new_device._id,
+                    &old_device.model,
+                    &new_device.model,
+                ),
+                "{case}"
+            );
+            assert_eq!(json!([config.device_list, config.step_channels]), before);
+            assert!(config.status_msg.is_some(), "{case}");
+        }
+    }
+
+    #[test]
+    fn operations_require_explicit_models() {
+        let mut config = SweepConfig::new();
+        let old_device = device("MSMU60-2", 1);
+        let new_device = device("MSMU200-2", 1);
+        config.device_list = vec![old_device.clone(), new_device.clone()];
+        config.step_channels.push(StepChannel::new(
+            "step1".to_string(),
+            old_device.clone(),
+            10,
+        ));
+        let before = json!([config.device_list, config.step_channels]);
+
+        assert!(!config.remove_channel_for_model(&old_device._id, ""));
+        assert!(!config.update_channel_for_models(
+            "step",
+            &old_device._id,
+            &new_device._id,
+            "",
+            &new_device.model,
+        ));
+        assert!(!config.update_channel_for_models(
+            "step",
+            &old_device._id,
+            &new_device._id,
+            &old_device.model,
+            "",
+        ));
+        assert_eq!(json!([config.device_list, config.step_channels]), before);
+        assert!(config.status_msg.is_some());
+    }
+
+    #[test]
+    fn refresh_keeps_assigned_channels_on_the_original_module_model() {
+        let mut system = json!({
+            "systems": [{
+                "name": "System 1",
+                "isActive": true,
+                "localNode": "MP5103",
+                "slots": [
+                    { "slotId": "slot[1]", "module": "MSMU60-2" },
+                    { "slotId": "slot[2]", "module": "MSMU60-2" }
+                ],
+                "nodes": null
+            }]
+        });
+        let mut config = SweepConfig::new();
+        assert!(config.create_device_list(&system.to_string()));
+        config.auto_configure();
+
+        for slot in system["systems"][0]["slots"].as_array_mut().unwrap() {
+            slot["module"] = json!("MSMU200-2");
+        }
+        config.update_devices_for_changed_slots(&system.to_string());
+
+        let channels = [
+            &config.bias_channels[0].common_chan_attributes,
+            &config.step_channels[0]
+                .start_stop_channel
+                .common_chan_attributes,
+            &config.sweep_channels[0]
+                .start_stop_channel
+                .common_chan_attributes,
+        ];
+        for channel in channels {
+            assert_eq!(channel.device_model, "MSMU60-2");
+            assert_eq!(channel.device.model, "MSMU60-2");
+            assert!(!channel.device.is_valid);
+            assert!(channel.device.in_use);
+        }
+        assert!(config
+            .device_list
+            .iter()
+            .any(|device| device.model == "MSMU200-2" && device.is_valid));
+    }
+
+    #[test]
+    fn device_synchronization_rejects_missing_or_ambiguous_model_matches() {
+        for case in ["missing", "ambiguous", "model-missing"] {
+            let mut config = SweepConfig::new();
+            config.process_slots(
+                "localnode",
+                "MP5103",
+                &[Slot {
+                    slot_id: "slot[1]".to_string(),
+                    module: "MSMU60-2".to_string(),
+                }],
+            );
+            config.add_channel("step");
+
+            match case {
+                "missing" => config.device_list.clear(),
+                "ambiguous" => config.device_list.push(config.device_list[0].clone()),
+                "model-missing" => config.step_channels[0]
+                    .start_stop_channel
+                    .common_chan_attributes
+                    .device_model
+                    .clear(),
+                _ => unreachable!(),
+            }
+
+            config.update_channel_devices();
+            assert!(
+                !config.step_channels[0]
+                    .start_stop_channel
+                    .common_chan_attributes
+                    .device
+                    .is_valid,
+                "{case}"
+            );
+            assert!(config.status_msg.is_some(), "{case}");
+        }
+    }
+
+    #[test]
+    fn selecting_the_current_device_is_a_no_op() {
+        let mut current_device = device("MSMU60-2", 1);
+        current_device.in_use = true;
+        let mut config = SweepConfig::new();
+        config.device_list.push(current_device.clone());
+        let mut channel = SweepChannel::new("sweep1".to_string(), current_device.clone(), 10);
+        channel.start_stop_channel.stop.value = 42.0;
+        config.sweep_channels.push(channel);
+
+        assert!(config.update_channel_for_models(
+            "sweep",
+            &current_device._id,
+            &current_device._id,
+            &current_device.model,
+            &current_device.model,
+        ));
+
+        assert_eq!(config.sweep_channels[0].start_stop_channel.stop.value, 42.0);
+        assert!(config.device_list[0].in_use);
     }
 }

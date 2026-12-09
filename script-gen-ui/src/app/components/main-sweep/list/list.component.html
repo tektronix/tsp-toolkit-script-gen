@@ -37,7 +37,7 @@
           <tbody>
             <tr *ngFor="let i of rowIndices">
               <td class="sticky-col point-col">{{ i + 1 }}</td>
-              <td *ngFor="let sweep of listsWithNames">
+              <td *ngFor="let sweep of listsWithNames; trackBy: trackChannel">
                 <app-input-plain
                   [unit]="sweep.list[i].unit"
                   automationID= "point-{{(i + 1)}}-{{sweep.chanName}}"

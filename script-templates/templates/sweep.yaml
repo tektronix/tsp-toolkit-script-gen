@@ -1,0 +1,454 @@
+# Handlebars template for the Sweep() segment of the generated script.
+#
+# This template generates a multi-node script (up to 64 nodes, up to 6 channels per node). The
+# values that are known when the script is generated (channel locations, event IDs, blender
+# assignments, loop counts, etc.) are resolved by `SweepModel` in script-gen-manager, so this
+# template emits straight-line TSP code for each channel. The output is re-indented when it is
+# added to the script, so indentation here is only for readability.
+#
+# Each channel is a local table named after the channel (e.g., bias1). Lua limits a function to
+# 200 locals, which is not expected to be reached in practice. Each channel table holds:
+#   .node_id, .slot_id, .ch_id, .slot, .ch, .tm, .tm_name, .block_id, .src_event, .meas_event
+#
+# Synchronization between channels works as follows:
+#   * The leader is the first bias channel, else the first step channel, else the first sweep
+#     channel. It tells each phase (bias, step, sweep, measure) when to start, does its own
+#     step/sweep/measure work in the phase of its role, and waits for the other channels of the
+#     phase to be done.
+#   * Start events are sent to other nodes over TSP-Link trigger lines 1-3.
+#   * Done events of many channels are combined with trigger blenders (chained when there are
+#     more than 4 events) and, for remote nodes, sent back to the leader over TSP-Link.
+#
+# Values computed by `SweepModel::define_context` (see sweep.rs for details):
+#   Root:
+#     tsplink_node_count  Number of nodes for tsplink.initialize() (omitted for single node)
+#     nodes               [{ name, lines: [{ line, mode }] }], the leader's node first. `lines`
+#                         are the TSP-Link trigger lines the node uses (master on the leader's
+#                         node, acceptor on the others).
+#     sync_events         [{ name, expr }]  -> sync.<name> = <expr>. Includes the leader's
+#                         bias_start, step_start, sweep_start and meas_start events, and any
+#                         *_done event that is a single event.
+#     drivers             [{ node, line, stimulus }] TSP-Link lines driven by a single event
+#     blenders            [{ name, node, pool, stimuli, line }] -> sync.<name>. `pool` is the list
+#                         of blender numbers of `node` to use, `stimuli` the event expressions to
+#                         AND together and `line` (optional) a TSP-Link line to drive with the
+#                         result.
+#     has_bias            Whether there are bias channels (without them there is no bias phase)
+#     wait_bias_done, wait_step_done, wait_sweep_done, wait_meas_done
+#                         Whether the leader has anything to wait for in that phase, i.e. whether
+#                         sync.<phase>_done exists.
+#     step_count / sweep_count   Only present if there are step / sweep channels.
+#   Channel:
+#     node_idx, is_leader, source_event_id, measure_event_id (absent if the measure event
+#     is the source event), src_start, meas_start (expressions), notify_bias_done and bias_start
+#     (for non-bias channels on a node other than the leader's when there are bias channels).
+id: SWEEP
+type: Sweep
+partials:
+  # Defines the table for a channel and its events.
+  define: |
+    local {{name}} = { node_id = {{node_idx}}, slot_id = {{slot_idx}}, ch_id = {{channel_idx}} }
+    {{name}}.slot = {{node}}.slot[{{name}}.slot_id]
+    {{#if first_in_slot}}
+    if {{name}}.slot.model ~= "{{model}}" then error("Expected {{model}} in {{node}}.slot[" .. {{name}}.slot_id .. "] but found " .. {{name}}.slot.model .. ". Please check your configuration.") end
+    {{/if}}
+    {{name}}.ch = {{name}}.slot.{{channel_type}}[{{name}}.ch_id]
+    {{name}}.tm = {{name}}.slot.trigger.model
+    {{name}}.tm_name = {{name}}.node_id .. {{name}}.slot_id .. {{name}}.ch_id .. " {{role_title}} Trigger Model"
+    {{name}}.block_id = {{name}}.node_id .. {{name}}.slot_id .. {{name}}.ch_id
+    {{#if source_event_id}}
+    {{name}}.src_event = {{name}}.tm.EVENT_NOTIFY{{source_event_id}}
+    {{/if}}
+    {{#if measure_event_id}}
+    {{name}}.meas_event = {{name}}.tm.EVENT_NOTIFY{{measure_event_id}}
+    {{else}}
+    {{name}}.meas_event = {{name}}.src_event
+    {{/if}}
+
+  # Configures the source and measure settings of a channel.
+  configure: |
+    -- {{name}}
+    {{#if sense}}
+    {{name}}.ch.sense = {{name}}.ch.{{sense}}
+    {{/if}}
+    {{#if source_func}}
+    {{name}}.ch.source.func = {{name}}.slot.smu.{{source_func}}
+    {{/if}}
+    {{#if source_unit}}
+    {{#if level}}
+    {{name}}.ch.source.level{{source_unit}} = {{level}}
+    {{/if}}
+    {{#if list}}
+    {{name}}.ch.trigger.source.list{{source_unit}}({{list}})
+    {{/if}}
+    {{#if sweep}}
+    {{name}}.ch.trigger.source.{{sweep.kind}}{{source_unit}}({{sweep.start}}, {{sweep.stop}}, {{sweep.count}})
+    {{/if}}
+    {{/if}}
+    {{#if source_autorange}}
+    {{name}}.ch.source.autorange{{source_unit}} = {{name}}.slot.smu.ON
+    {{/if}}
+    {{#if source_range}}
+    {{name}}.ch.source.range{{source_unit}} = {{source_range}}
+    {{/if}}
+    {{#if limiti}}
+    {{name}}.ch.source.limiti = {{limiti}}
+    {{/if}}
+    {{#if limitv}}
+    {{name}}.ch.source.limitv = {{limitv}}
+    {{/if}}
+    {{#if is_smu}}
+    {{#if @root.source_delay}}
+    {{name}}.ch.source.delay = source_delay
+    {{/if}}
+    {{#if @root.nplc}}
+    {{name}}.ch.measure.nplc = nplc
+    {{/if}}
+    {{#if @root.aperture}}
+    {{name}}.ch.measure.aperture = aperture
+    {{/if}}
+    {{/if}}
+    {{#if measure_autorange}}
+    {{name}}.ch.measure.autorange{{measure_unit}} = {{name}}.slot.smu.ON
+    {{/if}}
+    {{#if measure_range}}
+    {{name}}.ch.measure.range{{measure_unit}} = {{measure_range}}
+    {{/if}}
+    {{name}}.ch.measure.count = measure_count
+    {{#if is_smu}}
+    {{#if @root.measure_delay}}
+    {{name}}.ch.measure.delay = measure_delay
+    {{/if}}
+    {{/if}}
+    {{name}}.ch.trigger.measure.{{measure_func}}({{name}}.ch.defbuffer1{{#if (eq measure_func "iv")}}, {{name}}.ch.defbuffer2{{/if}})
+
+  # A remote channel on the same node as a remote bias channel must also report that it is ready,
+  # since the bias and measure signals share a TSP-Link trigger line.
+  bias_done_notify: |
+    {{#if notify_bias_done}}
+    --IMPORTANT: Any remote channel on the same node as a remote bias MUST do a bias done notification
+    --           (since the bias and measure signals are on the same tsplink trigger line)
+    {{name}}.tm.addblock.wait({{name}}.tm_name, {{name}}.block_id .. "_wait_bias_start", {{bias_start}}, {{name}}.tm.CLEAR_NEVER)
+    {{name}}.tm.addblock.notify({{name}}.tm_name, {{name}}.block_id .. "_bias_done_notify", {{name}}.meas_event)
+    {{/if}}
+
+  # The leader, which coordinates the bias, step, sweep and measurement phases of all channels.
+  leader_trigger_model: |
+    {{#if @root.has_bias}}
+    {{name}}.tm.addblock.notify({{name}}.tm_name, {{name}}.block_id .. "_bias_start_notify", sync.bias_start)
+    {{#if @root.wait_bias_done}}
+    {{name}}.tm.addblock.wait({{name}}.tm_name, {{name}}.block_id .. "_waitall_bias_done", sync.bias_done, {{name}}.tm.CLEAR_NEVER)
+    {{/if}}
+    {{/if}}
+    {{#if @root.step_count}}
+    {{name}}.tm.addblock.notify({{name}}.tm_name, {{name}}.block_id .. "_step_start_notify", sync.step_start)
+    {{#if (eq role "step")}}
+    {{#if @root.sweep_count}}
+    {{name}}.tm.addblock.branch.once({{name}}.tm_name, {{name}}.block_id .. "_step_first", {{name}}.block_id .. "_step_step")
+    {{name}}.tm.addblock.branch.counter({{name}}.tm_name, {{name}}.block_id .. "_step_skip_step", {{name}}.block_id .. "_step_done_marker", {{@root.sweep_count}})
+    {{name}}.tm.addblock.branch.counter({{name}}.tm_name, {{name}}.block_id .. "_step_goto_step_step", {{name}}.block_id .. "_step_step", 1)
+    {{/if}}
+    {{name}}.tm.addblock.source.action.step({{name}}.tm_name, {{name}}.block_id .. "_step_step", {{name}}.ch_id)
+    {{#if @root.sweep_count}}
+    {{name}}.tm.addblock.delay.constant({{name}}.tm_name, {{name}}.block_id .. "_step_delay_sweep", stepToSweepDelay)
+    {{name}}.tm.addblock.delay.constant({{name}}.tm_name, {{name}}.block_id .. "_step_done_marker", 0)
+    {{/if}}
+    {{/if}}
+    {{#if @root.wait_step_done}}
+    {{name}}.tm.addblock.wait({{name}}.tm_name, {{name}}.block_id .. "_waitall_step_done", sync.step_done, {{name}}.tm.CLEAR_NEVER)
+    {{/if}}
+    {{/if}}
+    {{#if @root.sweep_count}}
+    {{name}}.tm.addblock.notify({{name}}.tm_name, {{name}}.block_id .. "_sweep_start_notify", sync.sweep_start)
+    {{#if (eq role "sweep")}}
+    {{name}}.tm.addblock.source.action.step({{name}}.tm_name, {{name}}.block_id .. "_sweep_step", {{name}}.ch_id)
+    {{/if}}
+    {{#if @root.wait_sweep_done}}
+    {{name}}.tm.addblock.wait({{name}}.tm_name, {{name}}.block_id .. "_waitall_sweep_done", sync.sweep_done, {{name}}.tm.CLEAR_NEVER)
+    {{/if}}
+    {{/if}}
+    {{name}}.tm.addblock.notify({{name}}.tm_name, {{name}}.block_id .. "_measure_start_notify", sync.meas_start)
+    {{name}}.tm.addblock.measure({{name}}.tm_name, {{name}}.block_id .. "_{{role}}_measure", {{name}}.ch_id)
+    {{#if @root.wait_meas_done}}
+    {{name}}.tm.addblock.wait({{name}}.tm_name, {{name}}.block_id .. "_waitall_measurement", sync.meas_done, {{name}}.tm.CLEAR_NEVER)
+    {{/if}}
+    {{#if @root.step_count}}
+    {{name}}.tm.addblock.branch.counter({{name}}.tm_name, {{name}}.block_id .. "_loop", {{name}}.block_id .. "_step_start_notify", {{@root.total_count}})
+    {{else}}
+    {{name}}.tm.addblock.branch.counter({{name}}.tm_name, {{name}}.block_id .. "_loop", {{name}}.block_id .. "_sweep_start_notify", {{@root.total_count}})
+    {{/if}}
+
+  bias_trigger_model: |
+    {{name}}.tm.addblock.wait({{name}}.tm_name, {{name}}.block_id .. "_wait_bias_start", {{src_start}}, {{name}}.tm.CLEAR_NEVER)
+    {{name}}.tm.addblock.notify({{name}}.tm_name, {{name}}.block_id .. "_bias_done_notify", {{name}}.src_event)
+    {{name}}.tm.addblock.wait({{name}}.tm_name, {{name}}.block_id .. "_wait_meas_start", {{meas_start}}, {{name}}.tm.CLEAR_NEVER)
+    {{name}}.tm.addblock.measure({{name}}.tm_name, {{name}}.block_id .. "_bias_measure", {{name}}.ch_id)
+    {{name}}.tm.addblock.notify({{name}}.tm_name, {{name}}.block_id .. "_bias_meas_notify", {{name}}.meas_event)
+    {{name}}.tm.addblock.branch.counter({{name}}.tm_name, {{name}}.block_id .. "_loop", {{name}}.block_id .. "_wait_meas_start", {{@root.total_count}})
+
+  step_trigger_model: |
+    {{> bias_done_notify}}
+    {{name}}.tm.addblock.wait({{name}}.tm_name, {{name}}.block_id .. "_wait_step_start", {{src_start}}, {{name}}.tm.CLEAR_NEVER)
+    {{#if @root.sweep_count}}
+    {{name}}.tm.addblock.branch.once({{name}}.tm_name, {{name}}.block_id .. "_step_first", {{name}}.block_id .. "_step_step")
+    {{name}}.tm.addblock.branch.counter({{name}}.tm_name, {{name}}.block_id .. "_step_skip_step", {{name}}.block_id .. "_step_done_notify", {{@root.sweep_count}})
+    {{name}}.tm.addblock.branch.counter({{name}}.tm_name, {{name}}.block_id .. "_step_goto_step_step", {{name}}.block_id .. "_step_step", 1)
+    {{/if}}
+    {{name}}.tm.addblock.source.action.step({{name}}.tm_name, {{name}}.block_id .. "_step_step", {{name}}.ch_id)
+    {{#if @root.sweep_count}}
+    {{name}}.tm.addblock.delay.constant({{name}}.tm_name, {{name}}.block_id .. "_step_delay_sweep", stepToSweepDelay)
+    {{/if}}
+    {{name}}.tm.addblock.notify({{name}}.tm_name, {{name}}.block_id .. "_step_done_notify", {{name}}.src_event)
+    {{name}}.tm.addblock.wait({{name}}.tm_name, {{name}}.block_id .. "_wait_meas_start", {{meas_start}}, {{name}}.tm.CLEAR_NEVER)
+    {{name}}.tm.addblock.measure({{name}}.tm_name, {{name}}.block_id .. "_step_measure", {{name}}.ch_id)
+    {{name}}.tm.addblock.notify({{name}}.tm_name, {{name}}.block_id .. "_step_meas_done", {{name}}.meas_event)
+    {{name}}.tm.addblock.branch.counter({{name}}.tm_name, {{name}}.block_id .. "_step_loop", {{name}}.block_id .. "_wait_step_start", {{@root.total_count}})
+    {{name}}.tm.addblock.notify({{name}}.tm_name, {{name}}.block_id .. "_final_notify", {{name}}.src_event)
+
+  sweep_trigger_model: |
+    {{> bias_done_notify}}
+    {{name}}.tm.addblock.wait({{name}}.tm_name, {{name}}.block_id .. "_wait_sweep_start", {{src_start}}, {{name}}.tm.CLEAR_NEVER)
+    {{name}}.tm.addblock.source.action.step({{name}}.tm_name, {{name}}.block_id .. "_sweep_step", {{name}}.ch_id)
+    {{name}}.tm.addblock.notify({{name}}.tm_name, {{name}}.block_id .. "_sweep_done_notify", {{name}}.src_event)
+    {{name}}.tm.addblock.wait({{name}}.tm_name, {{name}}.block_id .. "_wait_meas_start", {{meas_start}}, {{name}}.tm.CLEAR_NEVER)
+    {{name}}.tm.addblock.measure({{name}}.tm_name, {{name}}.block_id .. "_sweep_measure", {{name}}.ch_id)
+    {{name}}.tm.addblock.notify({{name}}.tm_name, {{name}}.block_id .. "_sweep_meas_done", {{name}}.meas_event)
+    {{name}}.tm.addblock.branch.counter({{name}}.tm_name, {{name}}.block_id .. "_sweep_loop", {{name}}.block_id .. "_wait_sweep_start", {{@root.total_count}})
+
+  initiate: |
+    {{name}}.tm.initiate({{name}}.tm_name)
+body: |
+  --==========================================================================
+  -- Runs the IV Characterization sweep as configured in the IV
+  -- characterization script generation tool.
+  --
+  -- WARNING: Edits made to this file will be lost if changes are made in
+  --          the IV Characterization Script Generation tool. Be sure to
+  --          rename this script before making code changes to prevent
+  --          accidental overwrites.
+  --==========================================================================
+  function Sweep()
+      {{#each errors}}
+      error("{{this}}")
+      {{/each}}
+      {{#if tsplink_node_count}}
+      local nodes = tsplink.initialize()
+      print("Initialized nodes: ", nodes)
+      {{/if}}
+      {{#if step_points}}
+      local numberOfSteps    = {{step_points}}
+      {{/if}}
+      {{#if sweep_points}}
+      local numberOfSweeps   = {{sweep_points}}
+      {{/if}}
+      {{#if step_to_sweep_delay}}
+      local stepToSweepDelay = {{step_to_sweep_delay}}
+      {{/if}}
+      {{#if nplc}}
+      local nplc             = {{nplc}}
+      {{/if}}
+      {{#if aperture}}
+      local aperture         = {{aperture}}
+      {{/if}}
+      {{#if source_delay}}
+      local source_delay     = {{source_delay}}
+      {{/if}}
+      {{#if measure_delay}}
+      local measure_delay    = {{measure_delay}}
+      {{/if}}
+      local measure_count    = {{measure_count}}
+
+      --IMPORTANT: Any remote channel on the same node as a remote bias MUST do a bias done notification
+      --           (since the bias and measure signals are on the same tsplink trigger line)
+      local ALL_BIAS_MEAS_DONE = 1
+      local ALL_STEP_DONE      = 2
+      local ALL_SWEEP_DONE     = 3
+
+      -- The events used to synchronize the channels
+      local sync = {}
+      {{#if blenders}}
+
+      -- Combines events into one event using trigger blenders. More than 4 events are chained
+      -- through the given blenders (the first stimulus of each additional blender is the output of the previous one).
+      local function blend(blenders, events)
+          local index, count = 1, 0
+          local blender = blenders[index]
+          blender.reset()
+          blender.orenable = false -- use "AND" mode: requires all stimuli events
+          for _, event in ipairs(events) do
+              if count == 4 then
+                  local previous = blender.EVENT_ID
+                  index = index + 1
+                  blender = blenders[index]
+                  blender.stimulus[1] = previous
+                  count = 1
+              end
+              count = count + 1
+              blender.stimulus[count] = event
+          end
+          return blender.EVENT_ID
+      end
+      {{/if}}
+
+      {{#each channels}}
+      {{> define}}
+
+      {{/each}}
+      print("Resetting channels...")
+      -- Reset the TSP-Link and timer triggers for each node
+      {{#each nodes}}
+      for i = 1, 3 do {{name}}.tsplink.trigger[i].reset() end
+      {{#each lines}}
+      {{../name}}.tsplink.trigger[{{line}}].mode = {{../name}}.tsplink.{{mode}}
+      {{/each}}
+      for i = 1, 4 do {{name}}.trigger.timer[i].reset() end
+      {{/each}}
+      {{#each channels}}
+      {{name}}.ch.reset()
+      {{/each}}
+
+      -- Abort any trigger models that may be running
+      -- Only one abort per slot is necessary, so not all channels need to be listed here.
+      {{#each channels}}
+      {{#if first_in_slot}}
+      {{name}}.tm.abort()
+      {{/if}}
+      {{/each}}
+
+      print("Configuring channels...")
+      {{#each channels}}
+      {{> configure}}
+      {{/each}}
+
+      print("Configuring trigger models...")
+      -- Events used by the leader to start each phase
+      {{#each sync_events}}
+      sync.{{name}} = {{expr}}
+      {{/each}}
+      -- TSP-Link lines driven by those events
+      {{#each drivers}}
+      {{node}}.tsplink.trigger[{{line}}].stimulus = {{stimulus}}
+      {{/each}}
+      -- Events that combine the notifications of other channels and nodes
+      {{#each blenders}}
+      sync.{{name}} = blend({ {{#each pool}}{{../node}}.trigger.blender[{{this}}]{{#unless @last}}, {{/unless}}{{/each}} }, { {{#each stimuli}}{{this}}{{#unless @last}}, {{/unless}}{{/each}} })
+      {{#if line}}
+      {{node}}.tsplink.trigger[{{line}}].stimulus = sync.{{name}}
+      {{/if}}
+      {{/each}}
+      {{#each channels}}
+
+      -- {{name}}
+      {{name}}.tm.delete({{name}}.tm_name)
+      {{name}}.tm.create({{name}}.tm_name)
+      {{#if is_leader}}
+      {{> leader_trigger_model}}
+      {{else}}
+      {{#if (eq role "bias")}}
+      {{> bias_trigger_model}}
+      {{/if}}
+      {{#if (eq role "step")}}
+      {{> step_trigger_model}}
+      {{/if}}
+      {{#if (eq role "sweep")}}
+      {{> sweep_trigger_model}}
+      {{/if}}
+      {{/if}}
+      {{/each}}
+
+      print("Turning on channels...")
+      {{#each channels}}
+      {{name}}.ch.source.output = 1
+      {{/each}}
+      waitcomplete()
+
+      print("Initiating trigger model...")
+      {{#each channels}}
+      {{#if (eq role "sweep")}}
+      {{#unless is_leader}}
+      {{> initiate}}
+      {{/unless}}
+      {{/if}}
+      {{/each}}
+      {{#each channels}}
+      {{#if (eq role "step")}}
+      {{#unless is_leader}}
+      {{> initiate}}
+      {{/unless}}
+      {{/if}}
+      {{/each}}
+      {{#each channels}}
+      {{#if (eq role "bias")}}
+      {{#unless is_leader}}
+      {{> initiate}}
+      {{/unless}}
+      {{/if}}
+      {{/each}}
+      {{#each channels}}
+      {{#if is_leader}}
+      {{> initiate}}
+      {{/if}}
+      {{/each}}
+
+      print("Waiting for trigger model to complete...")
+      local all_channels = {
+          {{#each channels}}
+          {{name}},
+          {{/each}}
+      }
+      local function still_running()
+          for _, c in ipairs(all_channels) do
+              if c.tm.state(c.tm_name) == c.tm.STATE_RUNNING then return true end
+          end
+          return false
+      end
+
+      local function severity(sev)
+          if sev == 10 then return "INF" end
+          if sev == 20 then return "WRN" end
+          if sev == 30 then return "ERR" end
+          return "UNK"
+      end
+
+      local function check_errors()
+          local id, msg, sev, nid, sec, frac = eventlog.next()
+          local found = id ~= 0
+          while id ~= 0 do
+              print(severity(sev) .. ": " .. "[" .. nid .. "] " .. msg)
+              id, msg, sev, nid, sec, frac = eventlog.next()
+          end
+          return found
+      end
+
+      while still_running() do
+          check_errors()
+      end
+      waitcomplete()
+
+      print("Turning off channels...")
+      {{#each channels}}
+      {{name}}.ch.source.output = 0
+      {{/each}}
+      waitcomplete()
+
+      print("Printing results in CSV table (comma-delimited)...")
+      print()
+      local results = {
+          {{#each results}}
+          {{channel}}.ch.{{buffer}},
+          {{/each}}
+      }
+      print("{{results_header}}")
+      for row = 1, results[1].n do
+          local line = tostring(row)
+          for _, buffer in ipairs(results) do
+              line = line .. "," .. buffer.timestamps[row] .. "," .. buffer.readings[row]
+          end
+          print(line)
+      end
+
+      print()
+      print("Complete")
+  end
+
+  Sweep()

@@ -13,13 +13,24 @@ function Sweep()
     local source_delay     = 0
     local measure_count    = 1
     
-    local sweep1 = { slot_id = 1, ch_id = 1 }
+    --IMPORTANT: Any remote channel on the same node as a remote bias MUST do a bias done notification
+    --           (since the bias and measure signals are on the same tsplink trigger line)
+    local ALL_BIAS_MEAS_DONE = 1
+    local ALL_STEP_DONE      = 2
+    local ALL_SWEEP_DONE     = 3
+    
+    -- The events used to synchronize the channels
+    local sync = {}
+    
+    local sweep1 = { node_id = 0, slot_id = 1, ch_id = 1 }
     sweep1.slot = localnode.slot[sweep1.slot_id]
-    if sweep1.slot.model ~= "MSMU60-2" then error("Expected MSMU60-2 in slot " .. sweep1.slot_id .. " but found " .. sweep1.slot.model .. ". Please check your configuration.") end
+    if sweep1.slot.model ~= "MSMU60-2" then error("Expected MSMU60-2 in localnode.slot[" .. sweep1.slot_id .. "] but found " .. sweep1.slot.model .. ". Please check your configuration.") end
     sweep1.ch = sweep1.slot.smu[sweep1.ch_id]
     sweep1.tm = sweep1.slot.trigger.model
-    sweep1.tm_name = "localnode" .. sweep1.slot_id .. sweep1.ch_id .. " Sweep Trigger Model"
-    sweep1.block_id = sweep1.slot_id .. sweep1.ch_id
+    sweep1.tm_name = sweep1.node_id .. sweep1.slot_id .. sweep1.ch_id .. " Sweep Trigger Model"
+    sweep1.block_id = sweep1.node_id .. sweep1.slot_id .. sweep1.ch_id
+    sweep1.src_event = sweep1.tm.EVENT_NOTIFY1
+    sweep1.meas_event = sweep1.src_event
     
     print("Resetting channels...")
     -- Reset the TSP-Link and timer triggers for each node
@@ -45,26 +56,59 @@ function Sweep()
     sweep1.ch.trigger.measure.i(sweep1.ch.defbuffer1)
     
     print("Configuring trigger models...")
-    -- Events used by the channels to notify each other of source/measure completion
-    local sweep1_source_event = sweep1.tm.EVENT_NOTIFY1
-    local sweep1_measure_event = sweep1.tm.EVENT_NOTIFY2
+    -- Events used by the leader to start each phase
+    sync.sweep_start = sweep1.tm.EVENT_NOTIFY2
+    sync.meas_start = sweep1.src_event
+    -- TSP-Link lines driven by those events
+    -- Events that combine the notifications of other channels and nodes
     
     -- sweep1
     sweep1.tm.delete(sweep1.tm_name)
     sweep1.tm.create(sweep1.tm_name)
+    sweep1.tm.addblock.notify(sweep1.tm_name, sweep1.block_id .. "_sweep_start_notify", sync.sweep_start)
     sweep1.tm.addblock.source.action.step(sweep1.tm_name, sweep1.block_id .. "_sweep_step", sweep1.ch_id)
-    sweep1.tm.addblock.notify(sweep1.tm_name, sweep1.block_id .. "_sweep_done", sweep1_source_event)
+    sweep1.tm.addblock.notify(sweep1.tm_name, sweep1.block_id .. "_measure_start_notify", sync.meas_start)
     sweep1.tm.addblock.measure(sweep1.tm_name, sweep1.block_id .. "_sweep_measure", sweep1.ch_id)
-    sweep1.tm.addblock.notify(sweep1.tm_name, "localnodesweep_measure_done", sweep1_measure_event)
-    sweep1.tm.addblock.branch.counter(sweep1.tm_name, sweep1.block_id .. "_sweep_inner_loop", sweep1.block_id .. "_sweep_step", numberOfSweeps)
+    sweep1.tm.addblock.branch.counter(sweep1.tm_name, sweep1.block_id .. "_loop", sweep1.block_id .. "_sweep_start_notify", numberOfSweeps)
     
     print("Turning on channels...")
     sweep1.ch.source.output = 1
+    waitcomplete()
     
     print("Initiating trigger model...")
     sweep1.tm.initiate(sweep1.tm_name)
     
     print("Waiting for trigger model to complete...")
+    local all_channels = {
+        sweep1,
+    }
+    local function still_running()
+        for _, c in ipairs(all_channels) do
+            if c.tm.state(c.tm_name) == c.tm.STATE_RUNNING then return true end
+        end
+        return false
+    end
+    
+    local function severity(sev)
+        if sev == 10 then return "INF" end
+        if sev == 20 then return "WRN" end
+        if sev == 30 then return "ERR" end
+        return "UNK"
+    end
+    
+    local function check_errors()
+        local id, msg, sev, nid, sec, frac = eventlog.next()
+        local found = id ~= 0
+        while id ~= 0 do
+            print(severity(sev) .. ": " .. "[" .. nid .. "] " .. msg)
+            id, msg, sev, nid, sec, frac = eventlog.next()
+        end
+        return found
+    end
+    
+    while still_running() do
+        check_errors()
+    end
     waitcomplete()
     
     print("Turning off channels...")
@@ -76,11 +120,11 @@ function Sweep()
     local results = {
         sweep1.ch.defbuffer1,
     }
-    print("Reading Number,sweep[1].CURRENT")
+    print("Reading Number,sweep[1].timestamps,sweep[1].CURRENT")
     for row = 1, results[1].n do
         local line = tostring(row)
         for _, buffer in ipairs(results) do
-            line = line .. "," .. buffer.readings[row]
+            line = line .. "," .. buffer.timestamps[row] .. "," .. buffer.readings[row]
         end
         print(line)
     end

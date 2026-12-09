@@ -1,5 +1,7 @@
 [workspace]
 members = ["kic-script-gen", "script-aggregator", "script-gen-manager", "script-templates"]
+# The Dioxus UI is a wasm32 crate built with `dx`; it has its own workspace.
+exclude = ["script-gen-ui-rs"]
 resolver = "2"
 
 [workspace.package]

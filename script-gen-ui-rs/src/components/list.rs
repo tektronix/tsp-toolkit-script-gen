@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use dioxus::prelude::*;
 
 use crate::components::controls::{Icon, IconKind, InputNumeric, InputPlain};
@@ -24,6 +26,7 @@ pub fn ListPopup(
     on_lists_change: EventHandler<Vec<NamedList>>,
     on_points_change: EventHandler<i32>,
 ) -> Element {
+    let lists = Rc::new(lists);
     let rows = lists.first().map_or(0, |l| l.list.len());
 
     rsx! {
@@ -81,9 +84,9 @@ pub fn ListPopup(
                                                         value: point.value,
                                                         disabled: !l.is_device_valid,
                                                         on_change: {
-                                                            let lists = lists.clone();
+                                                            let lists = Rc::clone(&lists);
                                                             move |v: f64| {
-                                                                let mut updated = lists.clone();
+                                                                let mut updated = (*lists).clone();
                                                                 if let Some(p) = updated[col].list.get_mut(i) {
                                                                     p.value = v;
                                                                 }

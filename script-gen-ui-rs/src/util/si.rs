@@ -161,7 +161,8 @@ pub fn parse_to_decimal(input: &str, unit: Option<&str>) -> Option<f64> {
         }
     }
     let existing = parsed.prefix.and_then(prefix_exponent).unwrap_or(0);
-    Some(parsed.value * 10f64.powi(parsed.exponent) * 10f64.powi(existing))
+    let value = parsed.value * 10f64.powi(parsed.exponent) * 10f64.powi(existing);
+    value.is_finite().then_some(value)
 }
 
 /// Formats a float the way JavaScript's default `Number.toString` would for
@@ -218,6 +219,13 @@ mod tests {
         assert_eq!(parse_to_decimal("abc", Some("V")), None);
         assert_eq!(parse_to_decimal("1 mA", Some("V")), None);
         assert_eq!(parse_to_decimal("", Some("V")), None);
+    }
+
+    #[test]
+    fn rejects_non_finite() {
+        assert_eq!(parse_to_decimal("1e309", None), None);
+        assert_eq!(parse_to_decimal("1e308 T", Some("V")), None);
+        assert_eq!(parse_to_decimal("-1e309", None), None);
     }
 
     #[test]

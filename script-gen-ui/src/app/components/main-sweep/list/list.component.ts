@@ -32,7 +32,7 @@ import { InputNumericComponent } from '../../controls/input-numeric/input-numeri
   styleUrl: './list.component.scss',
 })
 export class ListComponent implements OnChanges, AfterViewInit {
-  @ViewChild('listPopUp', { static: false }) listPopUp: ElementRef | undefined;
+  @ViewChild('listPopUp', { static: false }) listPopUp: ElementRef<HTMLElement> | undefined;
   @Input() noOfPointsOrSteps: number | undefined;
   @Input() isNoOfPointsOrSteps = true;
   @Input() listsWithNames: {
@@ -85,6 +85,9 @@ export class ListComponent implements OnChanges, AfterViewInit {
     this.captureListPosition();
     this.listOfPoints.emit(this.listsWithNames);
   }
+  trackChannel(_index: number, channel: { chanName: string }): string {
+    return channel.chanName;
+  }
 
   emitStepsOrPoints() {
     // emitting points or steps
@@ -105,7 +108,7 @@ export class ListComponent implements OnChanges, AfterViewInit {
 
   onInputMouseDown() {
     this.isDragDisabled = true;
-    
+
     setTimeout(() => {
       if (this.isDragDisabled) {
         this.isDragDisabled = false;

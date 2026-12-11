@@ -96,6 +96,7 @@ pub fn StepCard(
                 div { class: "input-group",
                     DeviceIdDropdown {
                         attrs: attrs.clone(),
+                        automation_prefix: "Step-Id",
                         options,
                         selected,
                         on_change: on_device_change,

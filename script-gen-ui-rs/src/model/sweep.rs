@@ -5,6 +5,8 @@ use super::device::Device;
 use super::parameters::{ParameterFloat, ParameterInt, ParameterString};
 use super::status::StatusMsg;
 
+pub const MAX_POINT_COUNT: i32 = 60_000;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SmuTiming {
     pub nplc: ParameterFloat,

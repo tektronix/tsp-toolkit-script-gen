@@ -97,12 +97,10 @@ pub fn ChannelDropdown(
     options: Vec<ChannelOption>,
     on_change: EventHandler<ChannelOption>,
 ) -> Element {
-    let id_prefix = use_hook(|| {
-        format!(
-            "channel-dropdown-instance-{}",
-            NEXT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed)
-        )
-    });
+    let instance_id = use_hook(|| NEXT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed));
+    let id_prefix = format!("channel-dropdown-instance-{instance_id}");
+    let label_automation_id = format!("ID-{instance_id}");
+    let dropdown_automation_id = format!("{automation_id}-{instance_id}");
     let is_open = use_signal(|| false);
     let active_index = use_signal(|| 0usize);
 
@@ -222,7 +220,12 @@ pub fn ChannelDropdown(
 
     rsx! {
         div { class: "channel-dropdown",
-            span { class: "dropdown-label", id: "{id_prefix}-label", "{label}" }
+            span {
+                class: "dropdown-label",
+                id: "{id_prefix}-label",
+                "data-automation-id": "{label_automation_id}",
+                "{label}"
+            }
             div {
                 class: "select-wrapper",
                 // Clicking an option keeps focus on the trigger (see onmousedown
@@ -239,7 +242,7 @@ pub fn ChannelDropdown(
                     aria_labelledby: "{id_prefix}-label",
                     aria_activedescendant: active_descendant,
                     aria_expanded: open,
-                    "data-automation-id": "{automation_id}",
+                    "data-automation-id": "{dropdown_automation_id}",
                     title: tooltip,
                     onclick: move |_| if *is_open.peek() { close_list() } else { open_list() },
                     onkeydown: on_keydown,

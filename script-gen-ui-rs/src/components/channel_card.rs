@@ -111,6 +111,7 @@ pub fn ChannelHeader(
 #[component]
 pub fn DeviceIdDropdown(
     attrs: CommonChanAttributes,
+    automation_prefix: String,
     options: Vec<ChannelOption>,
     selected: ChannelOption,
     on_change: EventHandler<DeviceIdentityChange>,
@@ -120,7 +121,7 @@ pub fn DeviceIdDropdown(
         div {
             ChannelDropdown {
                 label: "ID",
-                automation_id: attrs.chan_name.clone(),
+                automation_id: automation_prefix,
                 selected,
                 options,
                 on_change: move |option: ChannelOption| {

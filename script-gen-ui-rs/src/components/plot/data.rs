@@ -3,6 +3,7 @@
 
 use std::cmp::Ordering;
 
+use crate::model::sweep::MAX_POINT_COUNT;
 use crate::model::{BiasChannel, ParameterFloat, StepChannel, SweepChannel, SweepConfig};
 use crate::util::plot::{compute_max_range, compute_min_range, min_max_downsample};
 use crate::util::si::parse_to_decimal;
@@ -106,6 +107,14 @@ fn measure_mode(config: &SweepConfig) -> (MeasureMode, f64) {
     (mode, value)
 }
 
+fn minimum_step_points(config: &SweepConfig) -> i32 {
+    if config.step_channels.is_empty() {
+        1
+    } else {
+        2
+    }
+}
+
 #[must_use]
 pub fn compute_x_axis(config: &SweepConfig) -> XAxis {
     let (mode, value) = measure_mode(config);
@@ -122,7 +131,11 @@ pub fn compute_x_axis(config: &SweepConfig) -> XAxis {
         sweep_points: f64::from(config.sweep_global_parameters.sweep_points.value),
     };
     let total_time_per_step = total_time(&input);
-    let points = config.step_global_parameters.step_points.value.max(0) as usize;
+    let points = config
+        .step_global_parameters
+        .step_points
+        .value
+        .clamp(minimum_step_points(config), MAX_POINT_COUNT) as usize;
 
     if total_time_per_step.partial_cmp(&0.0) != Some(Ordering::Greater)
         || !total_time_per_step.is_finite()
@@ -213,7 +226,11 @@ fn log_values(start: f64, stop: f64, count: usize) -> Vec<f64> {
 pub fn step_trace(channel: &StepChannel, config: &SweepConfig, axis: &XAxis) -> Trace {
     let ssc = &channel.start_stop_channel;
     let list_step = config.step_global_parameters.list_step;
-    let num_steps = config.step_global_parameters.step_points.value.max(1) as usize;
+    let num_steps = config
+        .step_global_parameters
+        .step_points
+        .value
+        .clamp(2, MAX_POINT_COUNT) as usize;
     let n = axis.data.len();
 
     let (y, y_min, y_max) = if list_step {
@@ -256,8 +273,16 @@ pub fn step_trace(channel: &StepChannel, config: &SweepConfig, axis: &XAxis) -> 
 pub fn sweep_trace(channel: &SweepChannel, config: &SweepConfig, axis: &XAxis) -> Trace {
     let ssc = &channel.start_stop_channel;
     let list_sweep = config.sweep_global_parameters.list_sweep;
-    let num_points = config.sweep_global_parameters.sweep_points.value.max(1) as usize;
-    let num_steps = config.step_global_parameters.step_points.value.max(1) as usize;
+    let num_points = config
+        .sweep_global_parameters
+        .sweep_points
+        .value
+        .clamp(2, MAX_POINT_COUNT) as usize;
+    let num_steps = config
+        .step_global_parameters
+        .step_points
+        .value
+        .clamp(minimum_step_points(config), MAX_POINT_COUNT) as usize;
     let delay = config.step_global_parameters.step_to_sweep_delay.value;
 
     let (mut values, y_min, y_max) = if list_sweep {
@@ -317,6 +342,24 @@ pub fn sweep_trace(channel: &SweepChannel, config: &SweepConfig, axis: &XAxis) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{IpcData, ServerData};
+
+    fn config() -> SweepConfig {
+        let ipc: IpcData = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/evaluated_response_single_smu.json"
+        ))
+        .unwrap();
+        let data: ServerData = serde_json::from_str(&ipc.json_value).unwrap();
+        data.sweep_model.sweep_config
+    }
+
+    fn axis(steps: usize) -> XAxis {
+        XAxis {
+            data: (0..=steps).map(|i| i as f64 * 3.0).collect(),
+            tick_difference: steps as f64 * 0.3,
+            total_time_per_step: 3.0,
+        }
+    }
 
     #[test]
     fn linear_and_log_values() {
@@ -331,5 +374,26 @@ mod tests {
         let (lo, hi) = range_of(&[1.0, 3.0]);
         assert!((lo - 0.8).abs() < 1e-12);
         assert!((hi - 3.2).abs() < 1e-12);
+    }
+
+    #[test]
+    fn plot_allocations_are_capped_at_backend_point_limit() {
+        let mut config = config();
+        config.step_global_parameters.step_points.value = i32::MAX;
+        config.sweep_global_parameters.sweep_points.value = 10;
+
+        let x_axis = compute_x_axis(&config);
+        assert_eq!(x_axis.data.len(), MAX_POINT_COUNT as usize + 1);
+        let step = step_trace(
+            &config.step_channels[0],
+            &config,
+            &axis(MAX_POINT_COUNT as usize),
+        );
+        assert_eq!(step.y.len(), MAX_POINT_COUNT as usize + 1);
+
+        config.step_global_parameters.step_points.value = 2;
+        config.sweep_global_parameters.sweep_points.value = i32::MAX;
+        let sweep = sweep_trace(&config.sweep_channels[0], &config, &axis(2));
+        assert_eq!(sweep.y.len(), 2 * MAX_POINT_COUNT as usize + 1);
     }
 }

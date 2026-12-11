@@ -64,7 +64,6 @@ pub fn BiasCard(
                 div { class: "input-group",
                     DeviceIdDropdown {
                         attrs: attrs.clone(),
-                        automation_prefix: "Bias-Id",
                         options,
                         selected,
                         on_change: on_device_change,

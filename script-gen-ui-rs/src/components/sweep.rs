@@ -69,7 +69,6 @@ pub fn SweepCard(
                 div { class: "input-group",
                     DeviceIdDropdown {
                         attrs: attrs.clone(),
-                        automation_prefix: "Sweep-Id",
                         options,
                         selected,
                         on_change: on_device_change,

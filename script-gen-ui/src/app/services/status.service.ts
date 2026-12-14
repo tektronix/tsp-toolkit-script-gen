@@ -18,7 +18,10 @@ export class StatusService {
     );
 
     if (displayed) {
-      return displayed;
+      if (displayed.status === msg) {
+        return displayed;
+      }
+      this.eventEntries = this.eventEntries.filter(existing => existing !== displayed);
     }
     const entry = new BannerEntry(msg);
     this.eventEntries = [entry, ...this.eventEntries];

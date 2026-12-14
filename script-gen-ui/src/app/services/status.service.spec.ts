@@ -47,4 +47,44 @@ describe('StatusService', () => {
 
     expect(messages).toEqual(['invalid channel']);
   }));
+
+  it('gives a new occurrence its own timeout without duplicating the banner', fakeAsync(() => {
+    const original = service.add(status('save failed'));
+    tick(4500);
+
+    const replacement = service.add(status('save failed'));
+    expect(replacement).not.toBe(original);
+    expect(messages).toEqual(['save failed']);
+
+    tick(500);
+    expect(messages).toEqual(['save failed']);
+    tick(4499);
+    expect(messages).toEqual(['save failed']);
+    tick(1);
+    expect(messages).toEqual([]);
+  }));
+
+  it('honors a zero timeout on a replacement occurrence', fakeAsync(() => {
+    service.add(status('save failed'));
+    tick(4500);
+
+    const replacement = service.add(status('save failed', 0));
+    tick(60000);
+    expect(messages).toEqual(['save failed']);
+
+    service.remove(replacement);
+    expect(messages).toEqual([]);
+  }));
+
+  it('reuses the same message instance without restarting its timer', fakeAsync(() => {
+    const message = status('save failed');
+    const original = service.add(message);
+    tick(4500);
+
+    expect(service.add(message)).toBe(original);
+    expect(messages).toEqual(['save failed']);
+
+    tick(500);
+    expect(messages).toEqual([]);
+  }));
 });

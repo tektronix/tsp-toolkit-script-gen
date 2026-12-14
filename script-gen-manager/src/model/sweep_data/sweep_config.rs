@@ -345,12 +345,16 @@ impl SweepConfig {
             .bias_channels
             .iter()
             .map(|channel| &channel.common_chan_attributes)
-            .chain(self.step_channels.iter().map(|channel| {
-                &channel.start_stop_channel.common_chan_attributes
-            }))
-            .chain(self.sweep_channels.iter().map(|channel| {
-                &channel.start_stop_channel.common_chan_attributes
-            }));
+            .chain(
+                self.step_channels
+                    .iter()
+                    .map(|channel| &channel.start_stop_channel.common_chan_attributes),
+            )
+            .chain(
+                self.sweep_channels
+                    .iter()
+                    .map(|channel| &channel.start_stop_channel.common_chan_attributes),
+            );
 
         let mut active_statuses: Vec<_> = channels
             .filter_map(|channel| {
@@ -976,16 +980,12 @@ mod tests {
 
         let mut config = SweepConfig::new();
         config.device_list = vec![first_device.clone(), second_device.clone()];
-        config.step_channels.push(StepChannel::new(
-            "step1".to_string(),
-            first_device,
-            10,
-        ));
-        config.sweep_channels.push(SweepChannel::new(
-            "sweep1".to_string(),
-            second_device,
-            10,
-        ));
+        config
+            .step_channels
+            .push(StepChannel::new("step1".to_string(), first_device, 10));
+        config
+            .sweep_channels
+            .push(SweepChannel::new("sweep1".to_string(), second_device, 10));
 
         config.evaluate();
         assert_eq!(config.active_statuses.len(), 2);

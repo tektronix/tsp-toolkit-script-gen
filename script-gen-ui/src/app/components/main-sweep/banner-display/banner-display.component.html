@@ -1,4 +1,4 @@
-<div class="banner-list">
+<div class="banner-list" *ngIf="statusMsgs.length > 0">
   <div
     *ngFor="let entry of statusMsgs"
     class="banner-display"

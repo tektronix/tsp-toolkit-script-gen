@@ -37,6 +37,7 @@ impl DataModel {
                 .create_device_list(system_info)
             {
                 self.sweep_model.sweep_config.auto_configure();
+                self.sweep_model.sweep_config.evaluate();
                 self.serialize_sweep_model(
                     &self.sweep_model,
                     "initial_response",
@@ -387,6 +388,7 @@ mod tests {
         assert_eq!(ipc_data.request_type, "evaluated_response");
         assert_eq!(ipc_data.additional_info, "Processed sweep model");
         assert!(inner.get("sweep_model").is_some());
+        assert!(inner["sweep_model"]["sweep_config"]["active_statuses"].is_array());
         assert_eq!(inner.as_object().unwrap().len(), 1);
     }
 

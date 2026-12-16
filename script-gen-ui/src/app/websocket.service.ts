@@ -84,9 +84,10 @@ export class WebSocketService {
       const msg = new StatusMsg({
         message: "WebSocket connection failed. Please close and relaunch the TSP Script Generation webView UI", 
         status_type: StatusType.Error, 
-        time_stamp: Date.now().toString()
+        time_stamp: Date.now().toString(),
+        timeout_ms: 0
       });
-      this.statusService.show(msg);
+      this.statusService.add(msg);
   }
 }
 

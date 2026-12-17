@@ -106,7 +106,7 @@ impl AppState {
         IpcData {
             request_type: "script_generation_error".to_string(),
             additional_info: request_type,
-            json_value: serde_json::to_string(&StatusMsg::new(StatusType::Error, error, None))
+            json_value: serde_json::to_string(&StatusMsg::new(StatusType::Error, error, Some(0)))
                 .expect("Failed to serialize generation error"),
         }
     }
@@ -774,6 +774,7 @@ mod tests {
             let status: serde_json::Value = serde_json::from_str(&response.json_value).unwrap();
             assert_eq!(status["status_type"], "Error");
             assert_eq!(status["message"], "Failed to write script");
+            assert_eq!(status["timeout_ms"], 0);
         }
     }
 

@@ -232,12 +232,13 @@ fn new_message_id() -> String {
     )
 }
 
-/// Default banner duration for backend status messages without a `timeout_ms`.
-const STATUS_DEFAULT_MS: u64 = 5000;
-
 fn process_server_data(message: &str, mut data: AppData, mut status: StatusState) {
-    status.show(StatusMsg::new(StatusType::Info, "Loading data..."));
+    let loading_entry = status.add(StatusMsg::new(StatusType::Info, "Loading data..."));
+    process_server_data_inner(message, &mut data, &mut status);
+    status.remove(&loading_entry);
+}
 
+fn process_server_data_inner(message: &str, data: &mut AppData, status: &mut StatusState) {
     let ipc: IpcData = match serde_json::from_str(message) {
         Ok(ipc) => ipc,
         Err(e) => {
@@ -249,7 +250,9 @@ fn process_server_data(message: &str, mut data: AppData, mut status: StatusState
 
     // Shows the backend's status message, or clears the banner when there is none.
     let show_status = |status: &mut StatusState, msg: Option<StatusMsg>| match msg {
-        Some(msg) => status.show_temporary(msg, STATUS_DEFAULT_MS),
+        Some(msg) => {
+            status.add(msg);
+        }
         None => status.clear(),
     };
 
@@ -263,12 +266,14 @@ fn process_server_data(message: &str, mut data: AppData, mut status: StatusState
             match serde_json::from_str::<ServerData>(&ipc.json_value) {
                 Ok(server) => {
                     let config = server.sweep_model.sweep_config;
-                    show_status(&mut status, config.status_msg.clone());
+                    status.set_conditions(config.active_statuses.clone());
+                    show_status(status, config.status_msg.clone());
                     data.sweep_config.set(Some(config));
                     *data.revision.write() += 1;
                 }
                 Err(e) => {
                     log_error(&format!("sweep_model missing or invalid: {e}"));
+                    status.set_conditions(Vec::new());
                     status.clear();
                 }
             }
@@ -280,7 +285,7 @@ fn process_server_data(message: &str, mut data: AppData, mut status: StatusState
                 .peek()
                 .as_ref()
                 .and_then(|c| c.status_msg.clone());
-            show_status(&mut status, msg);
+            show_status(status, msg);
         }
         "save_as_generated_script" => {
             // Generation into the chosen file finished; have the host open it.
@@ -288,7 +293,9 @@ fn process_server_data(message: &str, mut data: AppData, mut status: StatusState
             status.clear();
         }
         "script_generation_error" => match serde_json::from_str::<StatusMsg>(&ipc.json_value) {
-            Ok(msg) => status.show(msg),
+            Ok(msg) => {
+                status.add(msg);
+            }
             Err(e) => {
                 log_error(&format!("script_generation_error payload invalid: {e}"));
                 status.show_error("Script generation failed");
@@ -296,6 +303,7 @@ fn process_server_data(message: &str, mut data: AppData, mut status: StatusState
         },
         "empty_system_config_error" => {
             log("Empty system config error received");
+            status.set_conditions(Vec::new());
             status.clear();
         }
         other => {

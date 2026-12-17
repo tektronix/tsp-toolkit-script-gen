@@ -67,6 +67,8 @@ pub struct SweepConfig {
     pub device_list: Vec<Device>,
     #[serde(default, skip_serializing)]
     pub status_msg: Option<StatusMsg>,
+    #[serde(default, skip_serializing)]
+    pub active_statuses: Vec<StatusMsg>,
 }
 
 impl SweepConfig {
@@ -178,5 +180,21 @@ mod tests {
                 "{name}: no devices"
             );
         }
+    }
+
+    #[test]
+    fn parses_active_statuses_without_serializing_them_back() {
+        let ipc: IpcData = serde_json::from_str(RESPONSES[3].1).unwrap();
+        let mut payload: serde_json::Value = serde_json::from_str(&ipc.json_value).unwrap();
+        payload["sweep_model"]["sweep_config"]["active_statuses"] =
+            serde_json::json!([{"status_type": "Error", "message": "invalid channel"}]);
+
+        let data: ServerData = serde_json::from_value(payload).unwrap();
+        let config = data.sweep_model.sweep_config;
+        assert_eq!(config.active_statuses.len(), 1);
+        assert_eq!(config.active_statuses[0].message, "invalid channel");
+
+        let outbound = serde_json::to_value(config).unwrap();
+        assert!(outbound.get("active_statuses").is_none());
     }
 }

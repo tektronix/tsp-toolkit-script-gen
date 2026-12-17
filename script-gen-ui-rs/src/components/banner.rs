@@ -6,11 +6,19 @@ use crate::services::status::use_status;
 #[component]
 pub fn Banner() -> Element {
     let status = use_status();
-    let current = status.current();
+    let entries = status.entries();
     rsx! {
-        if let Some(msg) = current {
-            div { class: "banner-display {msg.status_type.css_class()}",
-                span { class: "status-message", title: "{msg.message}", "{msg.message}" }
+        if !entries.is_empty() {
+            div { class: "banner-list",
+                for entry in entries.iter() {
+                    div { class: "banner-display {entry.status.status_type.css_class()}",
+                        span {
+                            class: "status-message",
+                            title: "{entry.status.message}",
+                            "{entry.status.message}"
+                        }
+                    }
+                }
             }
         }
     }

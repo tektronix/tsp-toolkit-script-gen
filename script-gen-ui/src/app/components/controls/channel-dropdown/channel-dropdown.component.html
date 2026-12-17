@@ -1,18 +1,59 @@
 <div class="channel-dropdown">
-  <label for="channel-dropdown">{{ label }}</label>
-  <select
-    id="channel-dropdown"
-    [attr.aria-label]="automationID"
-    [ngClass]="{ 'invalid-select': selected && !selected.isValid }"
-    [value]="selected?.value"
-    (change)="onSelectionChanged($event)"
-  >
-    <option
-      *ngFor="let option of options"
-      [value]="option.value"
-      [ngClass]="{ 'invalid-option': !option.isValid }"
+  <span class="dropdown-label" [id]="idPrefix + '-label'">{{ label }}</span>
+  <div class="select-wrapper">
+    <button
+      type="button"
+      [id]="idPrefix + '-trigger'"
+      class="select-trigger"
+      role="combobox"
+      aria-haspopup="listbox"
+      [attr.aria-controls]="isOpen ? idPrefix + '-list' : null"
+      [attr.aria-labelledby]="idPrefix + '-label'"
+      [attr.aria-activedescendant]="
+        isOpen && options[activeIndex] ? idPrefix + '-option-' + activeIndex : null
+      "
+      [attr.aria-expanded]="isOpen"
+      [attr.data-automation-id]="automationID"
+      [ngClass]="{ 'invalid-select': selected && !selected.isValid }"
+      [attr.title]="isOpen ? null : tooltipText"
+      (click)="toggle()"
+      (keydown)="onKeydown($event)"
     >
-      {{ option.value }}
-    </option>
-  </select>
+      <span class="selected-text">
+        <ng-container *ngIf="selected">
+          <span class="option-id">{{ optionId(selected) }}</span>
+          <span class="option-detail">{{ optionDetail(selected) }}</span>
+        </ng-container>
+      </span>
+      <span class="select-arrow" aria-hidden="true"></span>
+    </button>
+    <ul
+      *ngIf="isOpen"
+      [id]="idPrefix + '-list'"
+      [attr.aria-labelledby]="idPrefix + '-label'"
+      class="options-list"
+      role="listbox"
+    >
+      <li
+        *ngFor="let option of options; let i = index; trackBy: trackOptionByValue"
+        [id]="idPrefix + '-option-' + i"
+        class="option"
+        role="option"
+        tabindex="-1"
+        (keydown.enter)="selectOption(option)"
+        [attr.aria-selected]="option.value === selected?.value"
+        [ngClass]="{
+          'invalid-option': !option.isValid,
+          active: i === activeIndex,
+          chosen: option.value === selected?.value
+        }"
+        (mousedown)="$event.preventDefault()"
+        (click)="selectOption(option)"
+        (mouseenter)="activeIndex = i"
+      >
+        <span class="option-id">{{ optionId(option) }}</span>
+        <span class="option-detail">{{ optionDetail(option) }}</span>
+      </li>
+    </ul>
+  </div>
 </div>

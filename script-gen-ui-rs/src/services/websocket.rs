@@ -17,6 +17,7 @@ const NOT_CONNECTED_MSG: &str =
 #[derive(Clone, Copy)]
 pub struct AppData {
     pub sweep_config: Signal<Option<SweepConfig>>,
+    pub empty_system_config: Signal<bool>,
     /// Bumped each time new configuration data arrives from the server.
     pub revision: Signal<u64>,
 }
@@ -89,6 +90,7 @@ fn log_error(msg: &str) {
 pub fn provide_backend(mut status: StatusState) -> (AppData, Backend) {
     let data = use_context_provider(|| AppData {
         sweep_config: Signal::new(None),
+        empty_system_config: Signal::new(false),
         revision: Signal::new(0),
     });
 
@@ -268,6 +270,9 @@ fn process_server_data_inner(message: &str, data: &mut AppData, status: &mut Sta
                     let config = server.sweep_model.sweep_config;
                     status.set_conditions(config.active_statuses.clone());
                     show_status(status, config.status_msg.clone());
+                    if !config.device_list.is_empty() {
+                        data.empty_system_config.set(false);
+                    }
                     data.sweep_config.set(Some(config));
                     *data.revision.write() += 1;
                 }
@@ -303,6 +308,7 @@ fn process_server_data_inner(message: &str, data: &mut AppData, status: &mut Sta
         },
         "empty_system_config_error" => {
             log("Empty system config error received");
+            data.empty_system_config.set(true);
             status.set_conditions(Vec::new());
             status.clear();
         }

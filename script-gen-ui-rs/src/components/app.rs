@@ -41,6 +41,9 @@ pub fn App() -> Element {
                 Some(_) => rsx! {
                     EmptyConfig {}
                 },
+                None if *data.empty_system_config.read() => rsx! {
+                    EmptyConfig {}
+                },
                 None => rsx! {},
             }
         }

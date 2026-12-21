@@ -27,12 +27,16 @@ pub struct CommonChanAttributes {
     #[serde(skip)]
     pub device: Device,
     pub device_id: String,
+    /// Assigned module model; empty for legacy configurations until resolved from their device list.
+    #[serde(default)]
+    pub device_model: String,
 }
 
 impl CommonChanAttributes {
     #[must_use]
     pub fn new(chan_name: String, device: Device) -> Self {
         let device_id = &device.get_id();
+        let device_model = device.model.clone();
 
         Self {
             uuid: Uuid::new_v4().to_string(),
@@ -47,6 +51,7 @@ impl CommonChanAttributes {
 
             device,
             device_id: device_id.clone(),
+            device_model,
         }
     }
 
@@ -96,6 +101,105 @@ impl CommonChanAttributes {
         self.set_meas_range(&device_metadata);
         self.set_source_range_value();
         self.set_meas_range_value();
+    }
+
+    /// Rebuilds device-dependent attributes while retaining values supported by the new device.
+    pub fn migrate_to_device(&mut self, device: Device) {
+        let previous = self.clone();
+        // Target defaults supply newly available fields and values for unsupported selections.
+        let mut migrated = Self::new(previous.chan_name.clone(), device);
+        migrated.uuid.clone_from(&previous.uuid);
+        migrated.set_defaults();
+
+        Self::preserve_supported_selection(
+            &mut migrated.source_function,
+            &previous.source_function,
+        );
+        Self::preserve_supported_selection(&mut migrated.meas_function, &previous.meas_function);
+
+        let metadata = migrated.device.get_metadata();
+        migrated.set_source_range(&metadata);
+        migrated.set_meas_range(&metadata);
+
+        Self::preserve_supported_float(&mut migrated.source_limiti, &previous.source_limiti);
+        Self::preserve_supported_float(&mut migrated.source_limitv, &previous.source_limitv);
+        if let (Some(new_sense_mode), Some(old_sense_mode)) =
+            (&mut migrated.sense_mode, &previous.sense_mode)
+        {
+            Self::preserve_supported_selection(new_sense_mode, old_sense_mode);
+        }
+
+        // Evaluate target capabilities first; then restore/clamp the requested ranges last.
+        migrated.evaluate();
+        Self::preserve_supported_range(&mut migrated.source_range, &previous.source_range);
+        Self::preserve_supported_range(&mut migrated.meas_range, &previous.meas_range);
+        migrated.set_source_range_value();
+        migrated.set_meas_range_value();
+
+        if migrated.meas_function.value == migrated.source_function.value {
+            migrated
+                .meas_range
+                .value
+                .clone_from(&migrated.source_range.value);
+        }
+
+        *self = migrated;
+    }
+
+    fn preserve_supported_selection(destination: &mut ParameterString, previous: &ParameterString) {
+        if destination.range.contains(&previous.value) {
+            destination.value.clone_from(&previous.value);
+        }
+    }
+
+    fn preserve_supported_range(destination: &mut ChannelRange, previous: &ChannelRange) {
+        if destination.range.contains(&previous.value) {
+            destination.value.clone_from(&previous.value);
+            return;
+        }
+
+        let mut previous_range = ChannelRange::new();
+        previous_range.unit.clone_from(&destination.unit);
+        previous_range.value.clone_from(&previous.value);
+        let Some(previous_value) = previous_range.get_scaled_value() else {
+            return;
+        };
+
+        let mut supported_ranges: Vec<(f64, &str)> = destination
+            .range
+            .iter()
+            .filter_map(|range| {
+                let mut candidate = ChannelRange::new();
+                candidate.unit.clone_from(&destination.unit);
+                candidate.value.clone_from(range);
+                candidate
+                    .get_scaled_value()
+                    .map(|value| (value, range.as_str()))
+            })
+            .collect();
+        supported_ranges.sort_by(|left, right| left.0.total_cmp(&right.0));
+
+        // Select the smallest supported range that still covers the old request.
+        // Requests above the device maximum saturate at its largest fixed range.
+        if let Some((_, range)) = supported_ranges
+            .iter()
+            .find(|(value, _)| *value >= previous_value)
+            .or_else(|| supported_ranges.last())
+        {
+            destination.value = (*range).to_string();
+        }
+    }
+
+    fn preserve_supported_float(
+        destination: &mut Option<ParameterFloat>,
+        previous: &Option<ParameterFloat>,
+    ) {
+        if let (Some(destination), Some(previous)) = (destination, previous) {
+            // Values can only be carried over directly when both parameters use the same unit.
+            if destination.unit == previous.unit {
+                destination.value = previous.value;
+            }
+        }
     }
 
     pub fn evaluate(&mut self) {
@@ -355,5 +459,101 @@ impl CommonChanAttributes {
         } else {
             max
         }
+    }
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+    use crate::model::system_info::Slot;
+
+    fn device(module: &str, channel: i32) -> Device {
+        let slot = Slot {
+            slot_id: "slot[1]".to_string(),
+            module: module.to_string(),
+        };
+        Device::new("localnode", "MP5103", &slot, channel)
+    }
+
+    #[test]
+    fn migration_preserves_supported_values_and_clamps_limits() {
+        let mut attributes = CommonChanAttributes::new("sweep1".to_string(), device("MSMU60-2", 1));
+        attributes.set_defaults();
+        attributes.source_limiti.as_mut().unwrap().value = 8.0;
+        attributes.source_range.value = "20 V".to_string();
+
+        attributes.migrate_to_device(device("MPSU50-2ST", 2));
+
+        assert_eq!(
+            attributes.source_function.value,
+            BaseMetadata::FUNCTION_VOLTAGE
+        );
+        assert_eq!(attributes.source_range.value, "50 V");
+        assert!((attributes.source_limiti.as_ref().unwrap().value - 5.1).abs() < 1e-9);
+        assert!(attributes.source_limitv.is_none());
+        assert!(attributes.sense_mode.is_none());
+    }
+
+    #[test]
+    fn migration_initializes_features_supported_only_by_the_new_device() {
+        let mut attributes =
+            CommonChanAttributes::new("sweep1".to_string(), device("MPSU50-2ST", 1));
+        attributes.set_defaults();
+
+        attributes.migrate_to_device(device("MSMU60-2", 2));
+
+        assert!(attributes.source_limitv.is_some());
+        assert!(attributes.sense_mode.is_some());
+        assert_eq!(attributes.source_limitv.as_ref().unwrap().value, 20.0);
+    }
+
+    #[test]
+    fn migration_clamps_unsupported_fixed_ranges_to_target_maximum() {
+        let mut attributes =
+            CommonChanAttributes::new("sweep1".to_string(), device("MSMU200-2", 1));
+        attributes.set_defaults();
+        attributes.source_range.value = "200 V".to_string();
+        attributes.meas_function.value = BaseMetadata::FUNCTION_VOLTAGE.to_string();
+        attributes.meas_range.value = "200 V".to_string();
+
+        attributes.migrate_to_device(device("MSMU60-2", 2));
+
+        assert_eq!(attributes.source_range.value, "60 V");
+        assert_eq!(attributes.meas_range.value, "60 V");
+    }
+}
+
+#[cfg(test)]
+mod model_serialization_tests {
+    use super::CommonChanAttributes;
+    use crate::{device::Device, model::system_info::Slot};
+
+    #[test]
+    fn assigned_model_round_trips_without_changing_the_address() {
+        let slot = Slot {
+            slot_id: "slot[1]".into(),
+            module: "MSMU60-2".into(),
+        };
+        let device = Device::new("node[2]", "MP5103", &slot, 1);
+        let channel = CommonChanAttributes::new("step1".into(), device);
+        assert_eq!(channel.device_model, "MSMU60-2");
+        assert_eq!(channel.device_id, "node[2].slot[1].smu[1]");
+
+        let serialized = serde_json::to_value(&channel).unwrap();
+        assert_eq!(serialized["device_model"], "MSMU60-2");
+        let restored: CommonChanAttributes = serde_json::from_value(serialized).unwrap();
+        assert_eq!(restored.device_model, channel.device_model);
+        assert_eq!(restored.device_id, channel.device_id);
+    }
+
+    #[test]
+    fn legacy_channel_without_model_still_deserializes() {
+        let channel = CommonChanAttributes::new("step1".into(), Device::default());
+        let mut serialized = serde_json::to_value(&channel).unwrap();
+        serialized.as_object_mut().unwrap().remove("device_model");
+
+        let restored: CommonChanAttributes = serde_json::from_value(serialized).unwrap();
+        assert!(restored.device_model.is_empty());
+        assert_eq!(restored.device_id, channel.device_id);
     }
 }

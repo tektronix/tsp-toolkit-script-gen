@@ -37,7 +37,7 @@ pub fn InputToggle(
                             },
                             "{option}"
                         }
-                    }  
+                    }
             }
         }
     }

@@ -16,29 +16,28 @@ pub fn InputToggle(
                 span { class: "toggle-label", "{label}" }
             }
             div { class: "toggle-options-box",
-                table { aria_label: "{automation_id}",
-                    tr {
-                        for option in options.iter().cloned() {
-                            td {
-                                key: "{option}",
-                                class: "toggle-option",
-                                class: if option == selected { "selected" },
-                                class: if disabled { "disabled" },
-                                aria_label: if disabled { "{option}1Disabled" } else { "{option}1" },
-                                onclick: {
-                                    let option = option.clone();
-                                    let selected = selected.clone();
-                                    move |_| {
-                                        if !disabled && option != selected {
-                                            on_change.call(option.clone());
-                                        }
+                 aria_label: "{automation_id}",
+                    for option in options.iter().cloned() {
+                        button {
+                            key: "{option}",
+                            disabled: disabled,
+                            aria_pressed: option == selected,
+                            class: "toggle-option",
+                            class: if option == selected { "selected" },
+                            class: if disabled { "disabled" },
+                            aria_label: if disabled { "{option}1Disabled" } else { "{option}1" },
+                            onclick: {
+                                let option = option.clone();
+                                let selected = selected.clone();
+                                move |_| {
+                                    if !disabled && option != selected {
+                                        on_change.call(option.clone());
                                     }
-                                },
-                                "{option}"
-                            }
+                                }
+                            },
+                            "{option}"
                         }
-                    }
-                }
+                    }  
             }
         }
     }

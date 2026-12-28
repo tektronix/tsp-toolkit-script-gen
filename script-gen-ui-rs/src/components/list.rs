@@ -38,11 +38,12 @@ pub fn ListPopup(
             header: rsx! {
                 div { class: "sweep-list-popup-header",
                     h3 { style: "margin: 0", "List" }
-                    Icon {
-                        kind: IconKind::Close,
+                    button {
+                        r#type: "button",
                         class: "button",
                         aria_label: "closeListTab",
                         onclick: move |_| on_close.call(()),
+                        Icon { kind: IconKind::Close },
                     }
                 }
             },

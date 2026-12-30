@@ -72,13 +72,13 @@ pub fn ChannelHeader(
         div { class: "expander", style: "{style}",
             div { style: "display: flex",
                 button { class: "h3-button", aria_label: "{expander_label}",
+                    onclick: move |_: MouseEvent| on_toggle.call(()),
                     Icon {
                         kind: if expanded { IconKind::ExpandMore } else { IconKind::ChevronRight },
                         class: "h3",
                         aria_label: expander_label.clone(),
                         // No stop_propagation: the click must also bubble to the card
                         // so it becomes the active channel, as in the Angular app.
-                        onclick: move |_: MouseEvent| on_toggle.call(()),
                     }
                 }
                 h3 {

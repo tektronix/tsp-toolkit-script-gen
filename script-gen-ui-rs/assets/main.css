@@ -591,28 +591,29 @@ button.open-script.script-open {
   margin-top: 0;
 }
 
-.toggle-options-box table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.toggle-options-box td {
-  width: 50%;
-  text-align: center;
-}
-
 .toggle-option {
+  appearance: none;
+  flex: 1 1 0;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   cursor: pointer;
   user-select: none;
   padding: 2px;
-  justify-content: center;
-  align-items: center;
+  text-align: center;
 }
 
 .toggle-option.selected {
   background-color: var(--vscode-activityBarBadge-background);
   color: white;
   border-radius: 5px;
+}
+
+.toggle-option:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: -2px;
 }
 
 .toggle-option.disabled {
@@ -833,6 +834,7 @@ button.open-script.script-open {
   overflow: hidden;
   padding: 10px;
   box-sizing: border-box;
+  flex-shrink: 0;
 }
 
 .plot-item {

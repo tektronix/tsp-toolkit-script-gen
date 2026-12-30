@@ -1,25 +1,31 @@
+.banner-list {
+  max-height: 20vh;
+  overflow-y: auto;
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: 8px;
+  margin-top: 7px;
+  background: var(--vscode-editor-background);
+}
+
 .banner-display {
   display: flex;
   align-items: center;
-  border: 1px solid var(--vscode-editorWidget-border);
   padding: 5px;
-  border-radius: 8px;
   min-height: 25px;
-  position: relative;
-  background: var(--vscode-editor-background);
+}
+
+.banner-display:not(:first-child) {
+  border-top: 1px solid var(--vscode-editorWidget-border);
 }
 
 .banner-display.info {
   color: var(--vscode-editorInfo-foreground);
-  background: var(--vscode-editor-background);
 }
 .banner-display.warning {
   color: var(--vscode-editorWarning-foreground);
-  background: var(--vscode-editor-background);
 }
 .banner-display.error {
   color: var(--vscode-editorError-foreground);
-  background: var(--vscode-editor-background);
 }
 
 .status-message {

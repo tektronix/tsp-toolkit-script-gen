@@ -60,6 +60,7 @@ export interface ICommonChanAttributes {
   uuid: string;
   chan_name: string;
   device_id: string;
+  device_model?: string;
   source_function: IParameterString;
   meas_function: IParameterString;
   source_range: IChannelRange;
@@ -126,6 +127,7 @@ export interface IStatusMsg {
   status_type: StatusType;
   message: string;
   time_stamp: string;
+  timeout_ms?: number;
 }
 
 export interface ISweepConfig {
@@ -137,6 +139,7 @@ export interface ISweepConfig {
   sweep_global_parameters: ISweepGlobalParameters;
   device_list: IDevice[];
   status_msg?: IStatusMsg;
+  active_statuses?: IStatusMsg[];
 }
 
 export interface ISweepModel {

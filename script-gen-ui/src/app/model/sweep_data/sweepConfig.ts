@@ -43,6 +43,7 @@ export class SweepConfig {
   sweep_global_parameters: SweepGlobalParameters;
   device_list: Device[];
   status_msg?: StatusMsg;
+  active_statuses: StatusMsg[];
 
   constructor(data: ISweepConfig) {
     this.global_parameters = new GlobalParameters(data.global_parameters);
@@ -67,6 +68,9 @@ export class SweepConfig {
     this.status_msg = data.status_msg
       ? new StatusMsg(data.status_msg)
       : undefined;
+    this.active_statuses = (data.active_statuses ?? []).map(
+      (status) => new StatusMsg(status)
+    );
   }
 
   toJSON() {
